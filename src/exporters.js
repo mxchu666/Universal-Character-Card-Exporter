@@ -97,6 +97,18 @@
 
   const on = (block, included) => !included || included.has(block.id);
 
+  // Language is carried as metadata, never as rewritten text. A card that was
+  // detected before export says what language its fields are in; old cards
+  // without that field export exactly as they did.
+  function languageMeta(card) {
+    const lang = card && card.language;
+    if (!lang || !lang.code || lang.code === "und") return null;
+    const out = { code: lang.code, name: lang.name || lang.code };
+    if (Number.isFinite(lang.confidence)) out.confidence = Math.round(lang.confidence * 100) / 100;
+    if (lang.mixed) out.mixed = true;
+    return out;
+  }
+
   function rebuild(card, blocks, included) {
     const fields = {
       description: [],
@@ -140,6 +152,10 @@
     // only shows an avatar it can resolve; a data URI always resolves.
     const avatar = typeof card.avatarDataUri === "string" ? card.avatarDataUri : "";
     const picture = avatar || c.avatarUrl || "";
+    const language = languageMeta(card);
+    const extensions = { ...(c.extensions || {}) };
+    if (language) extensions.jaix = { ...(extensions.jaix || {}), language };
+    if (picture) extensions.avatar = picture;
     const book =
       c.entries.length > 0
         ? {
@@ -181,10 +197,7 @@
       creator: c.creator || "",
       character_version: c.characterVersion || "",
       ...(picture ? { avatar: picture } : {}),
-      extensions: {
-        ...(c.extensions || {}),
-        ...(picture ? { avatar: picture } : {}),
-      },
+      extensions,
       ...(book ? { character_book: book } : {}),
     };
     // V1 mirror. A V2/V3 reader ignores these keys; a V1 reader - Agnai's older
@@ -308,8 +321,10 @@
 
   function janitorJson(card, blocks, included) {
     const c = rebuild(card, blocks, included);
+    const language = languageMeta(card);
     return {
       name: c.name,
+      ...(language ? { language: language.code } : {}),
       description: c.description,
       personality: c.personality,
       scenario: c.scenario,
@@ -339,8 +354,13 @@
 
   function plainText(card, blocks, included) {
     const c = rebuild(card, blocks, included);
+    const language = languageMeta(card);
     const out = [];
     out.push("# " + c.name);
+    if (language) {
+      const pct = Math.round((Number(language.confidence) || 0) * 100);
+      out.push("Language: " + language.name + (pct > 0 ? " (" + pct + "%" + (language.mixed ? ", mixed" : "") + ")" : ""));
+    }
     if (c.tags && c.tags.length) out.push("Tags: " + c.tags.join(", "));
     out.push("");
     const section = (label, text) => {

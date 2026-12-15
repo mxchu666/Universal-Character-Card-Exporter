@@ -4,7 +4,7 @@
 
 A browser extension that reads a character from **JanitorAI**, **Emochi**, **Polybuzz**, **Character.ai**, **Crushon.ai**, **Saucepan.ai**, **Chub.ai**, **Venus.chub.ai** or **WyvernChat** and saves it as a portable character card, so you can back it up or move it to another frontend. No account, no build step, no server. It runs in your own browser, on your own session.
 
-**New in 0.12.0:** Chub.ai, Venus.chub.ai and WyvernChat readers, the JanitorAI definition recovered from the page's own double-encoded hydration store, Character.ai **Save chat** (Tavern JSONL, JSON, Markdown, example dialogue and an Oobabooga pair file), and full V2/V3 card fields including `character_book` entry options. The PNG path was rebuilt and parsed back in a real browser: `chara` + `ccv3`, both before `IDAT`, portrait intact. Full detail in the [changelog](CHANGELOG.md) and in the [devlog](#devlog).
+**New in 0.13.0:** automatic language detection for every site, a language line in the panel, and the language carried into the JSON and PNG metadata (`extensions.jaix.language`). **Polybuzz now exports the English variant by default**, because Polybuzz translates a character server-side by URL locale — the old fallback asked for `/es/` on a bare URL, which is why an English page produced a Spanish card. The panel adds a **Character text** picker on Polybuzz (English, or the page language), and the note says which variant was read. Detail in the [changelog](CHANGELOG.md) and in the [devlog](#devlog).
 
 > Free and open source. If you find it useful and want to support the original work, check out [inkwell.rip](https://inkwell.rip). That is what keeps tools like this coming.
 
@@ -68,8 +68,10 @@ site page
        fields: { description, personality, scenario,
                  greeting, altGreetings, exampleDialogue },
        creatorNotes, systemPrompt, postHistoryInstructions,
-       extensions, lorebooks[], scriptRefs[] }
+       extensions, lorebooks[], scriptRefs[],
+       language: { code, name, confidence, mixed } }
            │
+           ├─ src/lang.js       ──▶ detection (script + function words)
            ├─ src/exporters.js  ──▶ .card.json / .png / .lorebook.json / .jai.json / .txt
            └─ src/panel.js      ──▶ the on-page UI: block list, checkboxes, export row
 ```
@@ -81,6 +83,17 @@ site page
 5. **Save.** A Blob is created and clicked through an `<a download>`. Nothing crosses the network.
 
 There is one deliberate guard in `toBlocks()`: if a Personality block ends up character-for-character identical to the Description block, it is dropped silently. That situation is almost always a server echoing one field into another, not a creator writing the same paragraph twice.
+
+### Language detection
+
+Every scan now answers one more question: **what language is this card actually in?** The answer is read from the card's own text, never from the browser's UI locale, because those are not the same thing on a translated site.
+
+- `src/lang.js` is dependency-free and runs entirely in the page. It first counts scripts (kana means Japanese, Hangul means Korean, Han means Chinese, Cyrillic separates Russian from Ukrainian by letters such as `і`, `ї`, `є`, `ґ`, and so on), then scores the small words every sentence repeats (`the`, `de`, `que`, `и`, `не`) with a little extra weight for language-specific letters such as `ñ`, `ß`, `ř` and `ő`.
+- It reports a language code, an English name, a confidence value and a `mixed` flag. `detectCard()` also checks the description, personality, scenario, greeting and example dialogue separately, so an English description with a Spanish greeting is called mixed instead of silently averaged.
+- The panel prints the result under the card head: `English 84%`, `Spanish 71% · mixed`, plus a sentence naming the fields that disagree when they do.
+- The same object rides into the export as `extensions.jaix.language` in the V2/V3 JSON and in both PNG chunks. The JanitorAI JSON gets a `language` string, and the plain-text file gets a `Language:` line. A card with no detection exports exactly as before.
+
+**Polybuzz is the site that needs this most.** Polybuzz does not store one canonical language per character: its server translates the creator's text into the language of the URL. `/en/character/chat/…` and `/es/character/chat/…` are different strings for the same bot, and a bare URL serves English. The old reader fell back to `/es/` whenever the URL had no locale prefix, which is why an English page could produce a Spanish card. The reader now treats English as the default, reads the current locale from the URL when you ask for it, and fetches the `/en/` variant when the page is in another language. The panel's **Character text** picker makes that choice explicit, and the note says when the page and the exported file differ. The extension never translates anything itself; it asks Polybuzz for the variant you selected.
 
 ### Why a browser extension and not a website
 
@@ -125,7 +138,10 @@ Some Emochi characters genuinely have no personality or scenario text stored any
 
 1. Open a character on [polybuzz.ai](https://polybuzz.ai) (`polybuzz.ai/es/character/chat/...`).
 2. Click **Extract card** → **Quick scan**.
-3. Export.
+3. Pick **Character text**: **English** (the default) asks Polybuzz for the `/en/` copy; **Page language** keeps whatever locale the URL is in.
+4. Export.
+
+Polybuzz translates the creator's text on the server, so the language of the URL is the language of the text. The old reader defaulted to `/es/` when a URL had no locale prefix, which produced Spanish cards from English pages. The reader now fetches the English variant unless you choose otherwise, and the panel names the language it actually read. It does not translate anything locally; it asks Polybuzz for the variant.
 
 A Polybuzz card comes out with what the site publishes:
 
@@ -278,14 +294,14 @@ Three faults, closed in 0.11.0 and 0.11.1.
 The panel now tells you what it built. The footer shows the running version, and the status line after a PNG export lists the text chunks in the file:
 
 ```
-PNG saved - chara + ccv3 - 486 KB - v0.12.0.
+PNG saved - chara + ccv3 - 486 KB - v0.13.0.
 ```
 
 If that line lists both keywords, the file is right and the reader is looking somewhere else. If it does not, the export itself failed. The size is there so the file on disk can be matched against the file the panel just built; `- initials tile` means the portrait could not be fetched and the gradient tile was drawn instead.
 
 The file in the report that prompted this section was checked byte by byte: one `tEXt` chunk, keyword `chara`, placed before `IDAT`, a valid CRC, and no `avatar` key in its JSON. That is the 0.10.0 signature. The 0.11.x exporter always writes two chunks and an `avatar` field. So before anything else:
 
-1. **Check the footer says `v0.12.0`.** If it says `v0.10.x` or `v0.11.x`, the browser is running an old build.
+1. **Check the footer says `v0.13.0`.** If it says `v0.10.x`, `v0.11.x` or `v0.12.x`, the browser is running an old build.
 2. **Re-enable the extension, then reload the tab.** Chrome disables an unpacked extension once when its permissions change, and a tab that was already open keeps the old content script until it is reloaded. Exporting from that tab produces an old file with a new filename, which is exactly what a "still failing" report looks like.
 3. **Re-export.** Files already on disk keep their old bytes. Download the PNG again after the reload.
 
@@ -349,7 +365,7 @@ A short record, because the shape of the process explains why the limits above a
 6. **Enumerate the API, do not guess it.** The site's JavaScript bundle declares 214 request configs. Every read-only one was called against public bots. This is how the "background is unreachable" conclusion was reached — not by failing once, but by exhausting the surface.
 7. **Prove the negative with a control.** The `ZZZ-123` experiment, run on two accounts, is what turned "we cannot find it" into "it is not there to be found".
 8. **Keep the panel quiet.** A missing creator-private field is the normal case, not an error. The panel shows a footnote, not a banner. Only a genuine failure (signed out, no route answered) gets a message.
-9. **Test everything that can be tested.** `node --test` covers the readers, the normaliser, the exporters and the block builder. 137 tests at the time of writing. Every API claim in this README was verified against the live site, and the ones that could not be verified are labelled as such.
+9. **Test everything that can be tested.** `node --test` covers the readers, the normaliser, the exporters and the block builder. 176 tests at the time of writing. Every API claim in this README was verified against the live site, and the ones that could not be verified are labelled as such.
 10. **Write it down.** The developer section below exists so the next person does not have to re-derive it.
 11. **Reuse before writing.** Character.ai and Crushon.ai both only give the record to their own JavaScript, so one mechanism covers both: a page-world sniffer plus a scoring walk over the payloads. One new file each, plus two shared ones, and the exporters were not touched.
 12. **Credit the source of an approach.** The interception pattern comes from [taquanta's exporter](https://github.com/taquanta/character-ai-to-crushon-ai-card-exporter), and the credit sits at the top of the file and in this README, not only in a commit message.
@@ -365,6 +381,18 @@ A short record, because the shape of the process explains why the limits above a
 ## Devlog
 
 The record of how each release was actually reached: what was tried, what failed, and what the failure taught. Newest first. The short version is in the [changelog](CHANGELOG.md); this is the long one.
+
+### 0.13.0 — the language was in the URL, and the card never said which one
+
+**The report was one sentence: a Polybuzz export came out in Spanish and the user wanted English.** The obvious reading was "translate it", which is the wrong fix twice over: a translation is not the creator's text, and an extension that must stay dependency-free cannot ship a language model or call a translation service.
+
+**Polybuzz had already answered the question; the reader was ignoring the answer.** Fetch the same character under `/en/character/chat/bangchan-bLgrZ` and `/es/character/chat/bangchan-bLgrZ` and the greeting is a different string, because the server translates the creator's text into the URL's locale. Fetch the bare `/character/chat/bangchan-bLgrZ` and it serves English. The scene object itself has no `language`, `locale`, `translation` or source-language field — the only reliable signal is the URL. `chatUrl()` began with `let prefix = "/es";` and replaced it only when the current path matched `^/([^/]+)/character/chat/`. On a bare URL nothing matched, so every export fetched the Spanish copy. The default is now English, the current locale is read only when the user asks for **Page language**, and the `/en/` variant is fetched when the page is in another locale. When the English fetch fails, the reader falls back to the page copy and says so instead of pretending.
+
+**Detection had to be honest without being heavy.** `src/lang.js` is a new dependency-free detector. Script counts settle Japanese (kana), Korean (Hangul), Chinese (Han), Arabic/Persian/Urdu, Devanagari, Thai, Hebrew and Greek in one pass. Latin and Cyrillic text is scored by the function words every sentence repeats — `the`, `de`, `que`, `и`, `не` — weighted down when a word is shared by several languages, with extra weight for letters such as `ñ`, `ß`, `ř`, `ő`, `і`, `ї`, `є`, `ґ`. It returns a code, an English name, a confidence and a `mixed` flag. `detectCard()` checks the description, personality, scenario, greeting, alt greetings and example dialogue separately, so an English description with a Spanish greeting is reported as mixed rather than averaged into a wrong answer. A single stopword in a three-word sample is not enough evidence; names and stray words return `und` instead of a guess.
+
+**The result is metadata, not rewritten text.** The panel prints the language and confidence under the card head. The V2/V3 JSON and both PNG chunks carry `extensions.jaix.language`; the JanitorAI JSON carries a `language` string, and the plain-text export gets a `Language:` line. A card scanned before this release exports byte-for-byte as it did.
+
+**What was verified.** Live probes confirmed that `/en/` and `/es/` serve different greetings for the same bot and that the bare URL serves English. The unit tests cover the locale helpers, the English fetch from a Spanish page, the page-language choice, the failed-fetch fallback and 30 detector cases across 24 languages. The panel was exercised in the in-app browser against a stub reader: the language picker renders, a mixed card shows `English 57% · mixed` and names both languages, and the note is carried into the result. **Not verified:** a signed-in Polybuzz account (the public page is enough for this fix), and the signed-in JanitorAI, Character.ai and Crushon.ai reads that have been unverified since 0.12.0.
 
 ### 0.12.0 — three sites, a hydration store, and the export half of CAI Tools
 
@@ -509,6 +537,7 @@ Short version:
 
 | Version | What landed |
 |---|---|
+| 0.13.0 | Automatic language detection on every site (`src/lang.js`), language shown in the panel and carried as `extensions.jaix.language` in JSON/PNG; Polybuzz exports English by default with a page-language picker, and the hard-coded `/es/` fallback is gone; 176 tests |
 | 0.12.0 | Chub.ai, Venus.chub.ai and WyvernChat readers; JanitorAI definition recovery from the page hydration store; Character.ai **Save chat** (Tavern JSONL, JSON, Markdown, example dialogue, Oobabooga); full `character_book` entries and card extensions; PNG verified in a real browser; 137 tests |
 | 0.11.2 | Portraits survive a dead service worker (worker, then a direct CORS load), failures are named instead of silent, Character.ai trail says what each endpoint returned; 111 tests |
 | 0.11.1 | Panel shows the running version and the PNG chunks it wrote, JSON carries the V1 flat fields too; 107 tests |
@@ -541,6 +570,8 @@ Short version:
 - [x] **Chub.ai and Venus.chub.ai support.** Done in 0.12.0. The character read goes through the extension worker because the endpoint has no CORS header; Venus serves the same SPA and API. Deep scan reads embedded and linked lorebooks and drops exact duplicates.
 - [x] **PNG metadata carrying the full definition for any platform.** Done and re-verified in 0.12.0: `chara` (V2) and `ccv3` (V3) `tEXt` chunks, both immediately after `IHDR` and before `IDAT`, valid CRCs, full card JSON including `character_book`; a real Chromium build produced and parsed back a 1.14 MB card.
 - [x] **Port the export features of CAI Tools.** Done in 0.12.0 for the Character.ai path: definition/greetings/categories/avatar mapping and chat export as Tavern JSONL, JSON, Markdown, example dialogue and Oobabooga pairs. CAI Tools' chat-UI replacement, backgrounds, fonts, memory manager, library, search and jsPDF output are UI/dependency features and stay out of scope.
+- [x] **Detect the language of every character automatically.** Done in 0.13.0. `src/lang.js` uses script counts plus function-word scoring, with no model, no network and no dependency. The panel shows the language and confidence, mixed cards name the fields that disagree, and the result rides into the JSON and PNG as `extensions.jaix.language`.
+- [x] **Polybuzz exports Spanish when the page is English.** Fixed in 0.13.0. The reader had a hard-coded `/es/` fallback for locale-less URLs; Polybuzz translates the creator's text by URL locale, and the bare URL is English. English is now the default, **Page language** keeps the URL's locale, and the note says which variant was read. The extension asks Polybuzz for the variant; it never translates text itself.
 
 A reader that half-works on a supported site is worse than one more site that works fully, which is why the two Emochi items sat above new site support until they were closed.
 
@@ -581,7 +612,7 @@ The extension is plain JavaScript with no dependencies and no build step. Edit `
 node --test
 ```
 
-`src/scraper.js` reads JanitorAI, `src/emochi.js` Emochi, `src/polybuzz.js` Polybuzz, `src/cai.js` Character.ai, `src/crushon.js` Crushon.ai, `src/saucepan.js` Saucepan.ai, `src/chub.js` Chub.ai/Venus.chub.ai and `src/wyvern.js` WyvernChat. All eight fill the same card shape, so exporters and the panel never care which site you are on. `src/exporters.js` converts, `src/panel.js` and `src/panel.css` are the on-page panel, `background.js` is the service worker used for requests a content script cannot make (CORS, forbidden headers).
+`src/scraper.js` reads JanitorAI, `src/emochi.js` Emochi, `src/polybuzz.js` Polybuzz, `src/cai.js` Character.ai, `src/crushon.js` Crushon.ai, `src/saucepan.js` Saucepan.ai, `src/chub.js` Chub.ai/Venus.chub.ai and `src/wyvern.js` WyvernChat. All eight fill the same card shape, so exporters and the panel never care which site you are on. `src/lang.js` detects the card's language from the finished text. `src/exporters.js` converts, `src/panel.js` and `src/panel.css` are the on-page panel, `background.js` is the service worker used for requests a content script cannot make (CORS, forbidden headers).
 
 Two files exist only for the sites that never publish their record to an API: `src/intercept.js` runs in the page's own world (`world: "MAIN"`, `document_start`) and copies what the page already knows into the DOM; `src/harvest.js` collects those payloads and scores every object in them against a list of known field names. Adding a third gated site means one file that names its field keys.
 
@@ -617,6 +648,8 @@ Polybuzz is a Nuxt 3 app. The character is server-rendered into the chat page, s
 
 - The chat page is **server-rendered**, and the character rides in the Nuxt payload as one object carrying `secretSceneId`, `sceneName`, `sceneAvatarUrl`, `sceneBrief`, `speechText`, `sceneGender`, `sceneTags`, `createUserName`, `systemRole` and `templateIntro` (31 keys). It is the richest public view — it has the greeting, gender and tags, which the JSON API does not return.
 - **The URL slug is not the scene id.** A page loads as `/es/character/chat/bangchan-bLgrZ` while `secretSceneId` is `bLgrZ`, and `/api/scene/profile?secretSceneID=` takes only the bare id (`bangchan-bLgrZ` answers `"scene not exist"`). Both sides are matched by suffix, and the API call uses the id the payload reports, falling back to the slug's last hyphen segment.
+- **The character text is translated server-side by URL locale.** `/en/`, `/es/`, `/pt/`, `/fr/`, `/de/`, `/it/`, `/ru/`, `/ja/`, `/ko/`, `/tr/`, `/vi/`, `/id/`, `/ms/`, `/ph/` and `/zh-tw/` are real prefixes; a bare `/character/chat/…` serves English. The same `bangchan-bLgrZ` greeting differs completely between `/en/` and `/es/`, and the scene object has no `language`, `locale`, `translation` or source-language key. The reader therefore treats the URL as the only locale signal: English is the default export, `locale: "page"` keeps the page's own locale, and a Spanish page asking for English fetches the `/en/` HTML. If that fetch fails, the page copy is used and the note says the English variant could not be fetched. No local translation is ever attempted.
+- **Language metadata comes from the finished card, not the URL.** `src/lang.js` detects the language of the text Polybuzz actually served. That matters because Polybuzz translates the greeting but may leave a creator's background or tags in the original language; the card is then reported as mixed and the note names both languages.
 - Nuxt ships the payload twice. Live it is `window.__NUXT__`, statically it is the `<script id="__NUXT_DATA__">` tag. **A content script gets its own JS context, so `window.__NUXT__` is invisible to it**; the script tag is DOM, so it is readable. That tag holds the payload as a devalue flat array (containers store indexes into one value list, reactive refs are tagged `["ShallowReactive", 12]`), which the reader expands before searching it.
 - Because the app is client-routed, the DOM tag can still hold the previous page's payload, or a stripped listing card, after a soft navigation. Every scene match is verified against the `secretSceneId` in the URL, and the richest match wins. When the tag has no greeting, the reader fetches the character's own page HTML through the service worker and parses the payload out of that instead.
 - `GET https://c6-api.polybuzz.ai/api/scene/profile?secretSceneID=<id>` — the JSON fallback for name, avatar, cover, brief, tags, gender and creator. It **requires a `cuid` request header** and answers `{"errNo":310000}` without one, `300000` for a stale value. The live value is the `poly_cuid` cookie, e.g. `tourist_<uuid>_<ms>`. It carries no greeting, so a card built from it alone is flagged as a failed read.
@@ -713,6 +746,8 @@ Saucepan is a single-page app whose API is same-origin and proxied at the edge, 
 - `describePng()` reads a built file back and returns its chunk list and text keywords; the panel prints them after every PNG export so a reader-side failure is distinguishable from a file-side one.
 - **0.12.0 browser check.** A live JanitorAI record with one lorebook entry was built into a card in Chromium: 1.14 MB, chunks `IHDR, tEXt (chara), tEXt (ccv3), IDAT…`, both base64 chunks decoded to V2/V3 JSON with the entry, and `avatarSource` was `cors` (no initials fallback). The unit tests still check CRCs against `zlib.crc32` and the exact chunk order.
 - **Tavo's avatar field.** Tavo's documented character object exposes `avatar`, its importer accepts a full CCv3 wrapper or a bare `data` object, and the 1.9.0 APK contains no `avatar_url` string. The JSON writes the portrait at `avatar`, `data.avatar` and `data.extensions.avatar`; the PNG remains the guaranteed route because the image is the file.
+- **Language metadata.** The V2/V3 card carries `extensions.jaix.language = {code, name, confidence, mixed?}`; the JanitorAI JSON adds a `language` string and the plain-text export adds `Language: <name> (<pct>%)`. The detector is deterministic and local: script counts, function-word frequencies and a few distinctive letters. It does not rewrite any text. `mixed` is set when the field-by-field passes disagree, and the panel note names the languages.
+- **0.13.0 browser check.** The panel was opened against a stub Polybuzz reader in the in-app browser: the **Character text** picker rendered with English and Page language, a mixed card showed `English 57% · mixed` and `Mixed languages: English, Spanish.`, and the block list and export row stayed unchanged. The Polybuzz locale tests run the real reader against a fake page whose `/en/` and `/es/` HTML carry different greetings.
 - `extensions` from a reader are merged into `data.extensions` beside the portrait `avatar`, so Wyvern's `depth_prompt` and future site-specific blocks survive the export.
 
 ---

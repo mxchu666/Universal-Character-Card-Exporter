@@ -7,8 +7,22 @@
   const API_BASE = "https://c6-api.polybuzz.ai";
   const PAGE_ORIGIN = "https://www.polybuzz.ai";
   const TIMEOUT_MS = 15000;
+  // Polybuzz translates the creator's text into the language of the page URL.
+  // The extension exports the English variant by default, because a bare URL is
+  // English and a card is usually moved to an English frontend. "page" keeps the
+  // language of the URL the user is already reading.
+  const DEFAULT_LOCALE = "en";
+  const LOCALE_OPTIONS = [
+    { value: "en", label: "English" },
+    { value: "page", label: "Page language" },
+  ];
+  const KNOWN_LOCALES = [
+    "en", "es", "pt", "fr", "de", "it", "nl", "pl", "tr", "ru", "uk",
+    "ja", "ko", "zh", "zh-tw", "ar", "hi", "th", "vi", "id", "ms", "ph", "tl",
+  ];
 
   const s = (v) => (typeof v === "string" ? v.trim() : "");
+
 
   // Polybuzz URLs look like /<locale>/character/chat/<name>-<sceneId>, e.g.
   // "bangchan-bLgrZ". The payload and the API only ever use the trailing id, and
@@ -17,6 +31,35 @@
     if (typeof location === "undefined") return null;
     const m = location.pathname.match(/\/character\/chat\/([^/?#]+)/i);
     return m ? decodeURIComponent(m[1]) : null;
+  }
+
+  // Polybuzz puts the UI and the translated character text in the first path
+  // segment: /en/character/chat/..., /es/character/chat/.... The bare form is
+  // the site's default and serves English. Reading the prefix is the difference
+  // between exporting the language the user sees and guessing one.
+  function pageLocale() {
+    if (typeof location === "undefined") return "";
+    const m = location.pathname.match(/^\/([a-z]{2}(?:-[a-z]{2})?)\/character\/chat\//i);
+    const code = m ? m[1].toLowerCase() : "";
+    return KNOWN_LOCALES.includes(code) ? code : "";
+  }
+
+  function browserLocale() {
+    if (typeof navigator === "undefined") return "";
+    const raw = (navigator.languages && navigator.languages[0]) || navigator.language || "";
+    const base = String(raw).toLowerCase().split("-")[0];
+    return KNOWN_LOCALES.includes(base) ? base : "";
+  }
+
+  // `en` is the default on purpose: the report that motivated this feature had
+  // a bare Polybuzz URL, and the old fallback hard-coded `/es`, so the export
+  // was Spanish while the page was English. A user who wants the page's
+  // language selects "Page language" in the panel.
+  function localeFor(opts) {
+    const wanted = s(opts && opts.locale);
+    if (wanted && wanted !== "page") return wanted;
+    if (wanted === "page") return pageLocale() || browserLocale() || DEFAULT_LOCALE;
+    return DEFAULT_LOCALE;
   }
 
   function sceneIdFromSlug(slug) {
@@ -259,13 +302,15 @@
     return res.ok ? res.text() : null;
   }
 
-  function chatUrl(id) {
-    let prefix = "/es";
-    if (typeof location !== "undefined") {
-      const m = location.pathname.match(/^\/([^/]+)\/character\/chat\//i);
-      if (m) prefix = "/" + m[1];
-    }
-    return PAGE_ORIGIN + prefix + "/character/chat/" + encodeURIComponent(id);
+  function chatUrl(id, locale) {
+    const wanted = s(locale);
+    const onPage = pageLocale();
+    let prefix;
+    if (wanted && wanted !== "page") prefix = wanted;
+    else if (onPage) prefix = onPage;
+    else if (wanted === "page") prefix = browserLocale() || DEFAULT_LOCALE;
+    else prefix = DEFAULT_LOCALE;
+    return PAGE_ORIGIN + "/" + prefix + "/character/chat/" + encodeURIComponent(id);
   }
 
   function sceneFromHtml(html, id) {
@@ -280,8 +325,8 @@
   // way to get the greeting after a client-side route change, when the in-memory
   // payload is current but the DOM payload tag is not. The worker can be blocked
   // by the site's edge, so a same-origin page fetch backs it up.
-  async function fetchPageScene(id) {
-    const url = chatUrl(id);
+  async function fetchPageScene(id, locale) {
+    const url = chatUrl(id, locale);
     for (const getHtml of [backgroundHtml, inlineHtml]) {
       try {
         const scene = sceneFromHtml(await getHtml(url), id);
@@ -778,15 +823,32 @@
     const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
     if (onProgress) onProgress("Reading character...");
 
-    let scene = readSsrScene(id) || readDomScene(id);
+    const wantedLocale = localeFor(opts);
+    const currentLocale = pageLocale();
+    const servedLocale = currentLocale || DEFAULT_LOCALE;
+    // A bare URL is English, so it only matches the English request. Asking for
+    // another language on a bare URL must fetch that locale explicitly.
+    const pageMatches = currentLocale ? currentLocale === wantedLocale : wantedLocale === DEFAULT_LOCALE;
+    let scene = pageMatches ? readSsrScene(id) || readDomScene(id) : null;
+    let exportedLocale = pageMatches ? servedLocale : wantedLocale;
 
     // The DOM payload tag is the initial server render, so it only matches the
-    // current character when the page was opened directly. Otherwise fetch the
-    // character's own page and parse its payload.
-    if (!scene || !s(scene.speechText)) {
-      const fetched = await fetchPageScene(id).catch(() => null);
+    // current character when the page was opened directly. When the page is in
+    // another language, the English variant is fetched instead; if that fails,
+    // the page's own payload is still better than no card.
+    if (!pageMatches) {
+      const fetched = await fetchPageScene(id, wantedLocale).catch(() => null);
+      if (fetched) {
+        scene = fetched;
+      } else {
+        scene = readSsrScene(id) || readDomScene(id);
+        exportedLocale = servedLocale;
+      }
+    } else if (!scene || !s(scene.speechText)) {
+      const fetched = await fetchPageScene(id, wantedLocale).catch(() => null);
       if (fetched && (!scene || Object.keys(fetched).length > Object.keys(scene).length)) {
         scene = fetched;
+        exportedLocale = wantedLocale;
       }
     }
 
@@ -814,17 +876,58 @@
     const sceneId = s(scene && scene.secretSceneId) || sceneIdFromSlug(id);
     const [prompt, traitTags] = await Promise.all([fetchPromptFields(sceneId), fetchTraitTags()]);
 
-    return normalizeScene(
+    const card = normalizeScene(
       scene,
       profile,
       prompt.detail,
       { fields: prompt.fields, trace: prompt.trace },
       traitTags,
     );
+
+    // Language metadata is derived from the finished card, not from the URL:
+    // Polybuzz can translate the greeting but leave a creator's background in
+    // its original language, and the detector should say so.
+    if (NS.lang && typeof NS.lang.detectCard === "function") {
+      const language = NS.lang.detectCard(card);
+      const notes = [];
+      if (language.note) notes.push(language.note);
+      if (currentLocale && currentLocale !== exportedLocale) {
+        notes.push(
+          "Polybuzz served this character in " +
+            NS.lang.label(currentLocale) +
+            " on the page; the " +
+            NS.lang.label(exportedLocale) +
+            " version was exported.",
+        );
+      } else if (wantedLocale !== exportedLocale) {
+        notes.push(
+          "The " +
+            NS.lang.label(wantedLocale) +
+            " version could not be fetched; this is the " +
+            NS.lang.label(exportedLocale) +
+            " page copy.",
+        );
+      } else if (language.code !== "en" && exportedLocale === "en") {
+        notes.push(
+          "Some fields are still in " +
+            NS.lang.label(language.code) +
+            "; Polybuzz does not translate every creator field.",
+        );
+      }
+      if (notes.length) language.note = notes.join(" ");
+      card.language = language;
+    }
+    return card;
   }
 
   NS.scraper = {
     currentCharacterId,
+    pageLocale,
+    browserLocale,
+    localeFor,
+    localeOptions: LOCALE_OPTIONS,
+    defaultLocale: DEFAULT_LOCALE,
+    chatUrl,
     sceneIdFromSlug,
     readCuid,
     readSsrScene,
@@ -854,6 +957,6 @@
     normalizeScene,
     decodeGender,
     scanCharacter,
-    hint: "Reads the character Polybuzz renders on its chat page: avatar, name, gender, intro, greeting, tags and the creator.",
+    hint: "Reads the character Polybuzz renders on its chat page. English is the default export language; the panel can keep the page language instead.",
   };
 })();

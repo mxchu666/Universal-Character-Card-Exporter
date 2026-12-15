@@ -4,7 +4,7 @@
 
 Un'estensione per browser che legge un personaggio da **JanitorAI**, **Emochi**, **Polybuzz**, **Character.ai**, **Crushon.ai**, **Saucepan.ai**, **Chub.ai**, **Venus.chub.ai** o **WyvernChat** e lo salva come scheda personaggio portabile, così puoi farne un backup o portarlo su un altro frontend. Nessun account, nessuna compilazione, nessun server. Funziona nel tuo browser, con la tua sessione.
 
-**Novità in 0.12.0:** lettori per Chub.ai, Venus.chub.ai e WyvernChat, la definizione di JanitorAI recuperata dal deposito di idratazione della pagina (codificato due volte), **Save chat** di Character.ai (JSONL Tavern, JSON, Markdown, dialogo di esempio e un file di coppie per Oobabooga) e tutti i campi V2/V3 della scheda, comprese le opzioni delle voci di `character_book`. Il percorso PNG è stato ricostruito e riletto in un browser reale: `chara` + `ccv3`, entrambi prima di `IDAT`, ritratto intatto. Tutti i dettagli nel [changelog](CHANGELOG.md) e nel [devlog](#devlog).
+**Novità in 0.13.0:** rilevamento automatico della lingua su ogni sito, una riga della lingua nel pannello e la lingua trasportata nei metadati JSON e PNG (`extensions.jaix.language`). **Polybuzz ora esporta la variante inglese per impostazione predefinita**, perché Polybuzz traduce il personaggio lato server in base alla lingua dell'URL: il vecchio fallback chiedeva `/es/` su un URL senza prefisso, ed è per questo che una pagina inglese produceva una scheda spagnola. Il pannello aggiunge un selettore **Character text** su Polybuzz (inglese o lingua della pagina), e la nota dice quale variante è stata letta. Tutti i dettagli nel [changelog](CHANGELOG.md) e nel [devlog](#devlog).
 
 > Gratis e open source. Se ti è utile e vuoi sostenere il lavoro originale, dai un'occhiata a [inkwell.rip](https://inkwell.rip). È quello che tiene in vita strumenti come questo.
 
@@ -68,8 +68,10 @@ pagina del sito
        fields: { description, personality, scenario,
                  greeting, altGreetings, exampleDialogue },
        creatorNotes, systemPrompt, postHistoryInstructions,
-       extensions, lorebooks[], scriptRefs[] }
+       extensions, lorebooks[], scriptRefs[],
+       language: { code, name, confidence, mixed } }
            │
+           ├─ src/lang.js       ──▶ rilevamento (scritture + parole funzionali)
            ├─ src/exporters.js  ──▶ .card.json / .png / .lorebook.json / .jai.json / .txt
            └─ src/panel.js      ──▶ l'interfaccia in pagina: elenco blocchi, caselle, pulsanti
 ```
@@ -81,6 +83,17 @@ pagina del sito
 5. **Salvare.** Si crea un Blob e lo si clicca tramite un `<a download>`. Nulla attraversa la rete.
 
 C'è una protezione voluta in `toBlocks()`: se un blocco Personality risulta identico carattere per carattere al blocco Description, viene scartato in silenzio. Quasi sempre è un server che riversa un campo nell'altro, non un autore che scrive due volte lo stesso paragrafo.
+
+### Rilevamento della lingua
+
+Ogni scansione risponde ora a una domanda in più: **in che lingua è davvero questa scheda?** La risposta viene letta dal testo della scheda, mai dalla lingua dell'interfaccia del browser, perché su un sito tradotto non sono la stessa cosa.
+
+- `src/lang.js` non ha dipendenze e gira interamente nella pagina. Prima conta le scritture (kana significa giapponese, Hangul coreano, Han cinese, il cirillico separa russo e ucraino con lettere come `і`, `ї`, `є`, `ґ`), poi valuta le paroline che ogni frase ripete (`the`, `de`, `que`, `и`, `не`) con un peso extra per lettere distintive come `ñ`, `ß`, `ř` e `ő`.
+- Restituisce codice lingua, nome inglese, confidenza e un flag `mixed`. `detectCard()` controlla separatamente descrizione, personalità, scenario, saluto e dialogo di esempio, così una descrizione inglese con un saluto spagnolo viene segnata come mista invece di essere mediata in silenzio.
+- Il pannello stampa il risultato sotto l'intestazione della scheda: `English 84%`, `Spanish 71% · mixed`, più una frase che nomina i campi in disaccordo.
+- Lo stesso oggetto viaggia nell'export come `extensions.jaix.language` nel JSON V2/V3 e in entrambi i blocchi PNG. Il JSON di JanitorAI riceve una stringa `language`, e il testo semplice una riga `Language:`. Una scheda senza rilevamento viene esportata esattamente come prima.
+
+**Polybuzz è il sito che ne ha più bisogno.** Polybuzz non conserva una lingua canonica per personaggio: il suo server traduce il testo del creatore nella lingua dell'URL. `/en/character/chat/…` e `/es/character/chat/…` sono stringhe diverse per lo stesso bot, e un URL senza prefisso serve l'inglese. Il vecchio lettore ripiegava su `/es/` quando l'URL non aveva un locale, ed è per questo che una pagina inglese poteva produrre una scheda spagnola. Ora l'inglese è il valore predefinito, il locale corrente viene letto dall'URL solo quando scegli **Page language**, e la variante `/en/` viene scaricata quando la pagina è in un'altra lingua. Il selettore **Character text** del pannello rende esplicita la scelta, e la nota avverte quando pagina e file esportato non coincidono. L'estensione non traduce nulla da sola: chiede a Polybuzz la variante che scegli.
 
 ### Perché un'estensione e non un sito web
 
@@ -125,7 +138,10 @@ Alcuni personaggi Emochi non hanno davvero testo di personalità o scenario salv
 
 1. Apri un personaggio su [polybuzz.ai](https://polybuzz.ai) (`polybuzz.ai/es/character/chat/...`).
 2. Clicca **Extract card** → **Quick scan**.
-3. Esporta.
+3. Scegli **Character text**: **English** (predefinito) chiede a Polybuzz la copia `/en/`; **Page language** mantiene la lingua dell'URL.
+4. Esporta.
+
+Polybuzz traduce il testo del creatore sul server, quindi la lingua dell'URL è la lingua del testo. Il vecchio lettore usava `/es/` come predefinito quando l'URL non aveva un prefisso e produceva schede spagnole da pagine inglesi. Ora scarica la variante inglese a meno che tu non scelga altro, e il pannello nomina la lingua che ha davvero letto. Non traduce nulla localmente: chiede a Polybuzz la variante.
 
 Una scheda Polybuzz esce con ciò che il sito pubblica:
 
@@ -276,14 +292,14 @@ Chrome disattiva l'estensione una volta dopo l'aggiornamento, perché il manifes
 Il pannello ora dice cosa ha costruito. Il piè di pagina mostra la versione in esecuzione, e la riga di stato dopo un export PNG elenca i blocchi di testo nel file:
 
 ```
-PNG salvato - chara + ccv3 - 486 KB - v0.12.0.
+PNG salvato - chara + ccv3 - 486 KB - v0.13.0.
 ```
 
 Se quella riga elenca entrambe le chiavi, il file è corretto e il lettore guarda altrove. Se non le elenca, è fallito l'export stesso. La dimensione serve a confrontare il file su disco con quello appena costruito dal pannello; `- riquadro iniziali` significa che non è stato possibile ottenere il ritratto ed è stata disegnata la placca sfumata.
 
 Il file del report che ha motivato questa sezione è stato controllato byte per byte: un solo blocco `tEXt`, chiave `chara`, prima di `IDAT`, CRC valido e nessuna chiave `avatar` nel JSON. È la firma di 0.10.0. L'esportatore 0.11.x scrive sempre due blocchi e un campo `avatar`. Quindi, prima di tutto:
 
-1. **Controlla che il piè di pagina dica `v0.12.0`.** Se dice `v0.10.x` o `v0.11.x`, il browser sta eseguendo una build vecchia.
+1. **Controlla che il piè di pagina dica `v0.13.0`.** Se dice `v0.10.x`, `v0.11.x` o `v0.12.x`, il browser sta eseguendo una build vecchia.
 2. **Riattiva l'estensione, poi ricarica la scheda.** Chrome disattiva una volta un'estensione non pacchettizzata quando cambiano i permessi, e una scheda già aperta conserva il vecchio content script finché non viene ricaricata. Esportare da quella scheda produce un file vecchio con un nome nuovo, che è esattamente ciò che sembra un report di «continua a fallire».
 3. **Riesporta.** I file già su disco conservano i loro byte vecchi. Scarica di nuovo il PNG dopo la ricarica.
 
@@ -333,6 +349,8 @@ Le prove, in breve:
 
 Se il personaggio è tuo, le tre rotte autenticate vengono comunque interrogate a ogni scansione, e i tuoi bot tornano completi.
 
+**Anche il testo dipende dall'URL.** Polybuzz traduce saluto e introduzione nella lingua del prefisso (`/en/`, `/es/`, `/pt/`, `/fr/`, `/de/`, `/it/`, `/ru/`, `/ja/`, `/ko/`, `/tr/`, `/vi/`, `/id/`, `/ms/`, `/ph/`, `/zh-tw/`); un URL senza prefisso serve l'inglese. L'oggetto scena non contiene alcun campo lingua. Dal 0.13.0 il lettore esporta l'inglese per impostazione predefinita, permette di mantenere la lingua della pagina e rileva la lingua del testo finale per avvisare se la traduzione del sito ha lasciato campi nell'originale.
+
 ---
 
 ## Come è stato costruito questo fork, dall'inizio alla fine
@@ -347,7 +365,7 @@ Un breve resoconto, perché la forma del processo spiega perché i limiti sopra 
 6. **Enumerare l'API, non indovinarla.** Il bundle JavaScript del sito dichiara 214 configurazioni di richiesta. Tutte quelle di sola lettura sono state chiamate contro bot pubblici. È così che si è arrivati alla conclusione "il background è irraggiungibile": non fallendo una volta, ma esaurendo la superficie.
 7. **Dimostrare il negativo con un controllo.** L'esperimento `ZZZ-123`, fatto su due account, è ciò che ha trasformato "non lo troviamo" in "non c'è da trovare".
 8. **Tenere il pannello zitto.** Un campo privato dell'autore mancante è il caso normale, non un errore. Il pannello mostra una nota a piè di pagina, non un banner. Solo un guasto reale (disconnesso, nessuna rotta che risponde) riceve un messaggio.
-9. **Testare tutto ciò che è testabile.** `node --test` copre i lettori, il normalizzatore, gli esportatori e il costruttore di blocchi. 137 test al momento della scrittura. Ogni affermazione API in questo README è stata verificata sui siti dal vivo, e quelle non verificabili sono marcate come tali.
+9. **Testare tutto ciò che è testabile.** `node --test` copre i lettori, il normalizzatore, gli esportatori e il costruttore di blocchi. 176 test al momento della scrittura. Ogni affermazione API in questo README è stata verificata sui siti dal vivo, e quelle non verificabili sono marcate come tali.
 10. **Scriverlo.** La sezione per sviluppatori esiste perché la prossima persona non debba ri-derivare tutto.
 11. **Riutilizzare prima di scrivere.** Character.ai e Crushon.ai consegnano il record solo al proprio JavaScript, quindi un solo meccanismo copre entrambi: uno sniffer nel mondo della pagina e una scansione con punteggio dei payload. Un file nuovo per sito, più due condivisi, e gli esportatori non sono stati toccati.
 12. **Citare la fonte di un approccio.** Il pattern di intercettazione viene dall'[esportatore di taquanta](https://github.com/taquanta/character-ai-to-crushon-ai-card-exporter), e il credito sta in cima al file e in questo README, non solo in un messaggio di commit.
@@ -363,6 +381,18 @@ Un breve resoconto, perché la forma del processo spiega perché i limiti sopra 
 ## Devlog
 
 Il resoconto di come si è arrivati davvero a ogni versione: cosa è stato provato, cosa ha fallito e cosa ha insegnato il fallimento. Il più recente per primo. La versione breve è nel [changelog](CHANGELOG.md); questa è quella lunga.
+
+### 0.13.0 — la lingua era nell'URL, e la scheda non diceva quale
+
+**Il report era una frase: un export Polybuzz usciva in spagnolo e l'utente lo voleva in inglese.** La lettura ovvia era «tradurre», che è la soluzione sbagliata per due motivi: una traduzione non è il testo del creatore, e un'estensione senza dipendenze non può portare un modello linguistico né chiamare un servizio di traduzione.
+
+**Polybuzz aveva già risposto; il lettore ignorava la risposta.** Lo stesso URL con `/en/` e con `/es/` restituisce saluti diversi, perché il server traduce il testo nella lingua dell'URL. L'URL senza prefisso serve l'inglese. L'oggetto scena non ha `language`, `locale`, `translation` né un campo lingua di origine: l'unico segnale affidabile è l'URL. `chatUrl()` iniziava con `let prefix = "/es";` e lo sostituiva solo quando il percorso corrispondeva a `^/([^/]+)/character/chat/`; su un URL senza locale nulla corrispondeva e ogni export chiedeva la copia spagnola. Ora l'inglese è il valore predefinito, il locale si legge solo con **Page language**, e si chiede `/en/` quando la pagina è in un'altra lingua. Se il download fallisce, si usa la copia della pagina e la nota lo dice.
+
+**Il rilevamento doveva essere onesto senza essere pesante.** `src/lang.js` conta le scritture e valuta le parole funzionali, con peso extra per le lettere distintive. Restituisce codice, nome, confidenza e `mixed`; `detectCard()` confronta i campi separatamente. Non ci sono modello, rete o dipendenze.
+
+**Il risultato sono metadati, non testo riscritto.** Il pannello mostra lingua e confidenza; il JSON V2/V3 e entrambi i blocchi PNG portano `extensions.jaix.language`; il JSON JanitorAI porta `language` e il testo semplice una riga `Language:`. Una scheda precedente a questa versione viene esportata byte per byte allo stesso modo.
+
+**Verificato:** le prove dal vivo di `/en/` e `/es/` e dell'URL senza prefisso in inglese; 176 test, inclusi 30 casi di rilevamento in 24 lingue, 4 di locale e fallback Polybuzz, 4 di metadati dell'esportatore e 1 sui blocchi PNG; il pannello nel browser integrato con un lettore simulato (selettore, riga di lingua mista, nota e blocchi). **Non verificato:** un account Polybuzz con sessione, né le letture con sessione di JanitorAI, Character.ai e Crushon.ai, ancora bloccate da Cloudflare 403.
 
 ### 0.12.0 — tre siti, un deposito di idratazione e la metà esportatrice di CAI Tools
 
@@ -472,6 +502,7 @@ Versione breve:
 
 | Versione | Cosa è arrivato |
 |---|---|
+| 0.13.0 | Rilevamento automatico della lingua su ogni sito (`src/lang.js`), lingua nel pannello e in `extensions.jaix.language` di JSON/PNG; Polybuzz esporta inglese per impostazione predefinita con selettore della lingua della pagina e senza il fallback `/es/`; 176 test |
 | 0.12.0 | Lettori per Chub.ai, Venus.chub.ai e WyvernChat; definizione di JanitorAI recuperata dal deposito di idratazione; **Save chat** di Character.ai (JSONL Tavern, JSON, Markdown, dialogo di esempio, Oobabooga); voci complete di `character_book` ed estensioni della scheda; PNG verificato in un browser reale; 137 test |
 | 0.11.2 | Il ritratto sopravvive a un worker non disponibile (worker e poi carica diretta), gli errori vengono nominati, il trail di Character.ai dice cosa ha restituito ogni endpoint; 111 test |
 | 0.11.1 | Il pannello mostra la versione in esecuzione e i blocchi del PNG scritto; il JSON porta anche i campi piatti V1; 107 test |
@@ -500,6 +531,8 @@ Versione breve:
 - [x] **Aggiungere il supporto a Saucepan AI.** Fatto in 0.10.0. I companion pubblici si esportano con la Description e con ogni messaggio iniziale pubblico; la definizione e i lorebook richiedono una sessione attiva, e la definizione anche l'interruttore Definition Visibility dell'autore. Le rotte definizione ed editable sono documentate dal codice del client che le consuma, non da una chiamata autenticata; se una ti torna vuota, un issue con il messaggio del pannello è esattamente ciò che serve.
 - [x] **Importazione JSON di Tavo: confermare quale campo avatar legge.** Risposto in 0.12.0. L'oggetto personaggio di Tavo espone `avatar` (URL o percorso), il suo importatore accetta un wrapper CCv3 completo o un oggetto `data` nudo, e il suo APK 1.9.0 non contiene la stringa `avatar_url`. Il JSON scrive il ritratto in `avatar`, `data.avatar` e `data.extensions.avatar`; il PNG resta la via documentata quando l'immagine deve arrivare con la scheda.
 - [x] **Supporto WyvernChat.com.** Fatto in 0.12.0. Risolvono sia gli slug id sia quelli personalizzati, i lorebook si leggono in Deep scan, e la mappatura segue l'esportatore V2 di Wyvern (`pre_history_instructions` → `system_prompt`, `character_note` → `extensions.depth_prompt`).
+- [x] **Rilevare automaticamente la lingua di ogni personaggio.** Fatto in 0.13.0. `src/lang.js` usa conteggio delle scritture e punteggio delle parole funzionali, senza modello, rete o dipendenze. Il pannello mostra lingua e confidenza, le schede miste nominano i campi discordanti, e il risultato viaggia nel JSON e nel PNG come `extensions.jaix.language`.
+- [x] **Polybuzz esporta spagnolo quando la pagina è in inglese.** Corretto in 0.13.0. Il lettore aveva un fallback fisso `/es/` per URL senza locale; Polybuzz traduce il testo per lingua dell'URL, e l'URL senza prefisso è inglese. Ora l'inglese è il valore predefinito, **Page language** mantiene il locale dell'URL, e la nota dice quale variante è stata letta. L'estensione chiede la variante a Polybuzz; non traduce mai il testo da sola.
 - [ ] **Verificare i lettori Character.ai e Crushon.ai con una sessione attiva.** Entrambi gli host rispondono `403` di Cloudflare alla macchina su cui è stata costruita questa versione, quindi i contratti sono verificati ma la lettura dal vivo no. Se uno dei due lettori non funziona per te, un issue con il messaggio del pannello è esattamente ciò che serve.
 - [x] **Supporto Chub.ai e Venus.chub.ai.** Fatto in 0.12.0. La lettura del personaggio passa dal worker dell'estensione perché l'endpoint non ha header CORS; Venus serve la stessa SPA e la stessa API. Deep scan legge lorebook incorporati e collegati e scarta i duplicati esatti.
 - [x] **Metadati PNG con la definizione completa per qualsiasi piattaforma.** Fatto e ri-verificato in 0.12.0: blocchi `tEXt` `chara` (V2) e `ccv3` (V3), entrambi subito dopo `IHDR` e prima di `IDAT`, CRC validi, JSON completo della scheda incluso `character_book`; una build reale in Chromium ha prodotto e riletto una scheda da 1,14 MB.
@@ -544,7 +577,7 @@ L'estensione è JavaScript puro, senza dipendenze e senza build. Modifica `src/`
 node --test
 ```
 
-`src/scraper.js` legge JanitorAI, `src/emochi.js` Emochi, `src/polybuzz.js` Polybuzz, `src/cai.js` Character.ai, `src/crushon.js` Crushon.ai, `src/saucepan.js` Saucepan.ai, `src/chub.js` Chub.ai/Venus.chub.ai e `src/wyvern.js` WyvernChat. Tutti e otto riempiono la stessa forma di scheda, quindi esportatori e pannello non sanno mai su che sito sei. `src/exporters.js` converte, `src/panel.js` e `src/panel.css` sono il pannello in pagina, `background.js` è il service worker per le richieste che un content script non può fare (CORS, header proibiti).
+`src/scraper.js` legge JanitorAI, `src/emochi.js` Emochi, `src/polybuzz.js` Polybuzz, `src/cai.js` Character.ai, `src/crushon.js` Crushon.ai, `src/saucepan.js` Saucepan.ai, `src/chub.js` Chub.ai/Venus.chub.ai e `src/wyvern.js` WyvernChat. Tutti e otto riempiono la stessa forma di scheda, quindi esportatori e pannello non sanno mai su che sito sei. `src/exporters.js` converte, `src/panel.js` e `src/panel.css` sono il pannello in pagina, `background.js` è il service worker per le richieste che un content script non può fare (CORS, header proibiti). `src/lang.js` rileva la lingua della scheda dal testo finale.
 
 Due file esistono solo per i siti che non pubblicano mai il proprio record su un'API: `src/intercept.js` gira nel mondo della pagina stessa (`world: "MAIN"`, `document_start`) e copia nel DOM ciò che la pagina già sa; `src/harvest.js` raccoglie quei payload e assegna un punteggio a ogni oggetto contro una lista di nomi di campo noti. Aggiungere un terzo sito chiuso costa un file che dichiara le sue chiavi.
 

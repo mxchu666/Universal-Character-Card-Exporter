@@ -7,7 +7,7 @@
   let root = null;
   let launcher = null;
   let ui = null;
-  const state = { card: null, blocks: [], included: new Set(), busy: false, note: "" };
+  const state = { card: null, blocks: [], included: new Set(), busy: false, note: "", locale: "", deep: false };
 
   // The first question after any fix ships is which build is running. It goes
   // in the footer and in the PNG status line.
@@ -164,6 +164,9 @@
       ]),
     );
 
+    const langRow = languageRow(card);
+    if (langRow) ui.result.appendChild(langRow);
+
     if (state.note) {
       ui.result.appendChild(el("div", { class: "jaix-note", text: state.note }));
     }
@@ -231,14 +234,41 @@
     return t.length > 220 ? t.slice(0, 220) + "..." : t;
   }
 
+  // Language is metadata, so it gets one quiet line under the card head. A
+  // non-English card is not an error - the exporter copies the creator's text -
+  // but the user should see it before saving the file.
+  function languageRow(card) {
+    const lang = card && card.language;
+    if (!lang || !lang.code || lang.code === "und") return null;
+    const pct = Math.max(1, Math.round((lang.confidence || 0) * 100));
+    const row = el("div", { class: "jaix-langrow" });
+    row.appendChild(
+      el("span", {
+        class: "jaix-lang" + (lang.code === "en" ? "" : " jaix-lang--warn"),
+        text: lang.name || lang.code,
+      }),
+    );
+    row.appendChild(
+      el("span", {
+        class: "jaix-langmeta",
+        text: pct + "%" + (lang.mixed ? " · mixed" : ""),
+      }),
+    );
+    if (lang.note) {
+      row.appendChild(el("span", { class: "jaix-langmeta jaix-langmeta--note", text: lang.note }));
+    }
+    return row;
+  }
+
   function toggleAll(on) {
     state.included = on ? new Set(state.blocks.map((b) => b.id)) : new Set();
     renderResult();
   }
 
-    async function scan(deep) {
+  async function scan(deep) {
     if (state.busy) return;
 
+    state.deep = Boolean(deep);
     state.busy = true;
     syncBusy();
     setStatus(deep ? "Deep scanning..." : "Scanning...", "busy");
@@ -254,11 +284,19 @@
 
       const card = await NS.scraper.scanCharacter({
         deep: Boolean(deep),
+        locale: state.locale || undefined,
         onProgress: (message) => setStatus(message, "busy")
       });
 
       if (!card || typeof card !== "object") {
         throw new Error("The site reader returned nothing usable.");
+      }
+
+      // Every reader fills the same card shape, so detection lives here rather
+      // than in eight copies. Polybuzz sets its own language from the variant
+      // it fetched and is left alone.
+      if (NS.lang && typeof NS.lang.detectCard === "function" && !card.language) {
+        card.language = NS.lang.detectCard(card);
       }
 
       state.card = card;
@@ -475,6 +513,30 @@
       "aria-live": "polite",
     });
 
+    // Polybuzz translates character text to the page locale. The picker makes
+    // the export language explicit; every other site has one language and gets
+    // no picker.
+    let localeSelect = null;
+    if (NS.scraper && Array.isArray(NS.scraper.localeOptions) && NS.scraper.localeOptions.length) {
+      if (!state.locale) {
+        state.locale = NS.scraper.defaultLocale || NS.scraper.localeOptions[0].value;
+      }
+      localeSelect = el("select", {
+        class: "jaix-select",
+        "aria-label": "Character text language",
+      });
+      for (const option of NS.scraper.localeOptions) {
+        localeSelect.appendChild(el("option", { value: option.value, text: option.label }));
+      }
+      localeSelect.value = state.locale;
+      localeSelect.addEventListener("change", () => {
+        state.locale = localeSelect.value;
+        // A card already on screen was read in the old language, so read it
+        // again at the same depth instead of leaving a stale result.
+        if (state.card && !state.busy) scan(state.deep);
+      });
+    }
+
     // Character.ai's chat export is the CAI Tools "save chat" feature: it does
     // not need a card scan, so it sits beside the scan buttons and reads the
     // chat the browser already has open.
@@ -506,6 +568,14 @@
         class: "jaix-hint",
         text: (NS.scraper && NS.scraper.hint) || "Quick gets the card. Deep also gets every linked lorebook.",
       }),
+      ...(localeSelect
+        ? [
+            el("label", { class: "jaix-langfield" }, [
+              el("span", { class: "jaix-langfield-label", text: "Character text" }),
+              localeSelect,
+            ]),
+          ]
+        : []),
       el("div", { class: "jaix-scanrow" }, [quickButton, deepButton]),
       ...(chatButton ? [chatButton] : []),
       status,

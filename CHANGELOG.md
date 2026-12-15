@@ -6,6 +6,20 @@ The narrative version — how a decision was reached, what was tried and failed 
 
 ---
 
+## 0.13.0
+
+**Language detection on every site, and the Polybuzz locale bug behind the Spanish export.**
+
+- **The report was real, and the cause was one hard-coded string.** A Polybuzz character exported from an English page came out in Spanish. Polybuzz does not store one canonical language: its server translates the creator's text into the language of the URL, so `/en/character/chat/bangchan-bLgrZ` and `/es/character/chat/bangchan-bLgrZ` return different greetings for the same bot, and a bare URL serves English. `chatUrl()` started with `let prefix = "/es";` and only replaced it when the path matched `^/([^/]+)/character/chat/`, so a locale-less URL always fetched the Spanish copy. English is now the default, `Page language` reads the URL's locale when selected, and a Spanish page asking for English fetches the `/en/` HTML. The scene object has no locale field; the URL is the only signal. Live probes confirmed the locale difference and the English bare URL.
+- **`src/lang.js`, dependency-free detection.** Script counts identify Japanese (kana), Korean (Hangul), Chinese (Han), Arabic/Persian/Urdu, Devanagari, Thai, Hebrew and Greek. Latin and Cyrillic text is scored by function words (`the`, `de`, `que`, `и`, `не`), weighted down when a word is shared across languages, with extra weight for distinctive letters (`ñ`, `ß`, `ř`, `ő`, `і`, `ї`, `є`, `ґ`). It returns `{ code, name, confidence, mixed }`, covers 30 language codes, and runs entirely in the page: no model, no network, no build step, no translation service.
+- **Mixed cards are reported as mixed.** `detectCard()` checks description, personality, scenario, greeting, alt greetings and example dialogue separately. An English description with a Spanish greeting is `mixed`, and the note names both languages instead of averaging them into one wrong answer. A single stopword in a three-word sample is not enough evidence; names and stray words return `und`.
+- **Language in the panel and in the files.** The panel prints the detected language and confidence under the card head. V2/V3 JSON and both PNG chunks carry `extensions.jaix.language`; the JanitorAI JSON adds a `language` string, and plain text adds a `Language:` line. A card without detection exports exactly as before.
+- **Polybuzz picker.** On Polybuzz only, the panel adds a **Character text** selector (English default, Page language). Changing it rescans the card at the same depth, so the visible result matches the picker.
+- **Tests: 176.** 30 detector cases across 24 languages plus script/mixed/false-positive cases, 4 Polybuzz locale and fallback tests, 4 exporter metadata tests and a PNG chunk test.
+- **Verified:** the live `/en/` vs `/es/` text difference and the English bare URL; the panel in the in-app browser against a stub reader (picker, mixed-language row, note, blocks); `node --test` 176 passed. **Not verified:** a signed-in Polybuzz account, and the signed-in JanitorAI, Character.ai and Crushon.ai reads that remain blocked by Cloudflare 403 to this session's egress.
+
+---
+
 ## 0.12.0
 
 **Three more sites, the JanitorAI definition recovered from the page itself, and the CAI Tools chat export.**

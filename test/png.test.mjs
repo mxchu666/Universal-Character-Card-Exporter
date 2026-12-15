@@ -230,3 +230,37 @@ test("tavernCardV3 keeps every V2 field and adds the V3 dates", () => {
   assert.equal(typeof v3.data.creation_date, "number");
   assert.deepEqual(v3.data.group_only_greetings, []);
 });
+
+test("both PNG chunks carry the detected language in extensions", async () => {
+  const hadDocument = Object.hasOwn(globalThis, "document");
+  const oldDocument = globalThis.document;
+  globalThis.document = { createElement: () => stubCanvas() };
+  try {
+    const card = {
+      name: "Bangchan",
+      creator: "Erica",
+      avatarUrl: "",
+      nsfw: false,
+      tags: [],
+      fields: { description: "A caring husband.", greeting: "Hello there." },
+      lorebooks: [],
+      language: { code: "en", name: "English", confidence: 0.84, mixed: false },
+    };
+    const out = new Uint8Array(await (await X.tavernPngV2(card, X.toBlocks(card), null)).arrayBuffer());
+    const texts = readChunks(Buffer.from(out)).filter((chunk) => chunk.type === "tEXt");
+    assert.equal(texts.length, 2);
+    for (const chunk of texts) {
+      const [keyword, ...rest] = chunk.payload.toString("latin1").split("\0");
+      const parsed = JSON.parse(Buffer.from(rest.join("\0"), "base64").toString("utf8"));
+      assert.deepEqual(parsed.data.extensions.jaix.language, {
+        code: "en",
+        name: "English",
+        confidence: 0.84,
+      });
+      assert.ok(keyword === "chara" || keyword === "ccv3");
+    }
+  } finally {
+    if (hadDocument) globalThis.document = oldDocument;
+    else delete globalThis.document;
+  }
+});

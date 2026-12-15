@@ -117,6 +117,54 @@ test("plainText renders headings and every kept entry", () => {
   assert.ok(!txt.includes("Creator:"));
 });
 
+test("language metadata rides in extensions without changing the card fields", () => {
+  const card = sampleCard();
+  card.language = { code: "en", name: "English", confidence: 0.84, mixed: false };
+  const blocks = X.toBlocks(card);
+  const out = X.tavernCardV2(card, blocks, null);
+  assert.deepEqual(out.data.extensions.jaix.language, {
+    code: "en",
+    name: "English",
+    confidence: 0.84,
+  });
+  assert.equal(out.data.description, "A kind demon slayer.\n\nWears checkered haori.");
+  // The V1 mirror stays exactly what a V1 reader expects.
+  assert.equal(out.description, out.data.description);
+  assert.equal(out.language, undefined);
+});
+
+test("language metadata keeps existing extensions and marks a mixed card", () => {
+  const card = sampleCard();
+  card.extensions = { depth_prompt: { depth: 4 } };
+  card.language = { code: "es", name: "Spanish", confidence: 0.71, mixed: true };
+  const out = X.tavernCardV2(card, X.toBlocks(card), null);
+  assert.deepEqual(out.data.extensions.depth_prompt, { depth: 4 });
+  assert.deepEqual(out.data.extensions.jaix.language, {
+    code: "es",
+    name: "Spanish",
+    confidence: 0.71,
+    mixed: true,
+  });
+});
+
+test("janitorJson and plainText carry the detected language", () => {
+  const card = sampleCard();
+  card.language = { code: "es", name: "Spanish", confidence: 0.71, mixed: false };
+  const blocks = X.toBlocks(card);
+  assert.equal(X.janitorJson(card, blocks, null).language, "es");
+  const txt = X.plainText(card, blocks, null);
+  assert.match(txt, /^Language: Spanish \(71%\)$/m);
+});
+
+test("a card without language metadata exports exactly as before", () => {
+  const card = sampleCard();
+  const blocks = X.toBlocks(card);
+  const out = X.tavernCardV2(card, blocks, null);
+  assert.equal(out.data.extensions.jaix, undefined);
+  assert.equal(X.janitorJson(card, blocks, null).language, undefined);
+  assert.ok(!X.plainText(card, blocks, null).includes("Language:"));
+});
+
 test("slug is filesystem-safe", () => {
   assert.equal(X.slug("Tanjiro Kamado!! (v2)"), "tanjiro-kamado-v2");
   assert.equal(X.slug("星野 アイ"), "星野-アイ");

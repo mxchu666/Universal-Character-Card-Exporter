@@ -6,9 +6,12 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = readFileSync(join(here, "..", "src", "polybuzz.js"), "utf8");
+const langSrc = readFileSync(join(here, "..", "src", "lang.js"), "utf8");
 const win = {};
 new Function("window", src)(win);
+new Function("window", langSrc)(win);
 const P = win.JAIX.scraper;
+const L = win.JAIX.lang;
 
 // Shape taken from the server-rendered payload of a public Polybuzz chat page.
 const SCENE = {
@@ -590,4 +593,186 @@ test("sceneIdFromSlug keeps the trailing scene id the API expects", () => {
   assert.equal(P.sceneIdFromSlug("bangchan-bLgrZ"), "bLgrZ");
   assert.equal(P.sceneIdFromSlug("ghost-sulking-ex-bL2Zu"), "bL2Zu");
   assert.equal(P.sceneIdFromSlug("brMv6"), "brMv6");
+});
+
+// --- locale and language ----------------------------------------------------
+
+const EN_SCENE = {
+  ...SCENE,
+  sceneBrief: "Oh, love, don't look at me like that.",
+  speechText: "*Bangchan is your husband*\n\nBangchan: User, we need to talk.",
+};
+
+// The payload tag is a devalue flat array: containers hold indexes, so this
+// mirrors the real page instead of handing the parser a plain object.
+function flatScene(scene) {
+  return [
+    ["ShallowReactive", 1],
+    { data: 2 },
+    { $scene: 3 },
+    {
+      secretSceneId: 4,
+      sceneName: 5,
+      sceneBrief: 6,
+      speechText: 7,
+      sceneGender: 8,
+      createUserName: 9,
+    },
+    scene.secretSceneId,
+    scene.sceneName,
+    scene.sceneBrief,
+    scene.speechText,
+    scene.sceneGender,
+    scene.createUserName,
+  ];
+}
+
+function fakeDomParser() {
+  return class {
+    parseFromString(html) {
+      const text = String(html);
+      return {
+        getElementById(id) {
+          const re = new RegExp('id="' + id + '"[^>]*>([\\s\\S]*?)<\\/script>');
+          const match = text.match(re);
+          return match ? { textContent: match[1] } : null;
+        },
+      };
+    }
+  };
+}
+
+test("chatUrl defaults to English and keeps the page locale when asked", () => {
+  const original = globalThis.location;
+  try {
+    delete globalThis.location;
+    assert.equal(P.pageLocale(), "");
+    assert.equal(P.localeFor({}), "en");
+    assert.match(P.chatUrl("bangchan-bLgrZ"), /\/en\/character\/chat\/bangchan-bLgrZ$/);
+
+    globalThis.location = { pathname: "/es/character/chat/bangchan-bLgrZ" };
+    assert.equal(P.pageLocale(), "es");
+    assert.equal(P.localeFor({}), "en");
+    assert.equal(P.localeFor({ locale: "page" }), "es");
+    assert.match(P.chatUrl("bangchan-bLgrZ"), /\/es\/character\/chat\//);
+    assert.match(P.chatUrl("bangchan-bLgrZ", "en"), /\/en\/character\/chat\//);
+
+    // A bare URL is the site's English default, not a reason to guess.
+    globalThis.location = { pathname: "/character/chat/bangchan-bLgrZ" };
+    assert.equal(P.pageLocale(), "");
+    assert.match(P.chatUrl("bangchan-bLgrZ"), /\/en\/character\/chat\//);
+
+    // Polybuzz ships /zh-tw/ and /ph/ prefixes too; an unknown first segment is
+    // not a locale and must not be copied into the fetch URL.
+    globalThis.location = { pathname: "/zh-tw/character/chat/bangchan-bLgrZ" };
+    assert.equal(P.pageLocale(), "zh-tw");
+    globalThis.location = { pathname: "/about/character/chat/bangchan-bLgrZ" };
+    assert.equal(P.pageLocale(), "");
+  } finally {
+    if (original === undefined) delete globalThis.location;
+    else globalThis.location = original;
+  }
+});
+
+test("scanCharacter on a Spanish page fetches and exports the English variant", async () => {
+  const originalLocation = globalThis.location;
+  const originalFetch = globalThis.fetch;
+  const originalParser = globalThis.DOMParser;
+  const calls = [];
+  globalThis.location = { pathname: "/es/character/chat/bangchan-bLgrZ" };
+  globalThis.DOMParser = fakeDomParser();
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    calls.push(target);
+    if (target.includes("/character/chat/")) {
+      const scene = target.includes("/en/") ? EN_SCENE : SCENE;
+      return new Response(
+        '<script id="__NUXT_DATA__" type="application/json">' +
+          JSON.stringify(flatScene(scene)) +
+          "</script>",
+        { status: 200, headers: { "content-type": "text/html" } },
+      );
+    }
+    return new Response(JSON.stringify({ errNo: 5002, errMsg: "system busy now", data: {} }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const card = await P.scanCharacter();
+    assert.equal(card.fields.greeting, EN_SCENE.speechText);
+    assert.equal(card.language.code, "en");
+    assert.match(card.language.note, /served this character in Spanish on the page; the English version was exported/);
+    assert.ok(
+      calls.includes("https://www.polybuzz.ai/en/character/chat/bangchan-bLgrZ"),
+      "expected an /en/ fetch, got " + calls.join(", "),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalParser === undefined) delete globalThis.DOMParser;
+    else globalThis.DOMParser = originalParser;
+    if (originalLocation === undefined) delete globalThis.location;
+    else globalThis.location = originalLocation;
+  }
+});
+
+test("scanCharacter with locale 'page' keeps the Spanish page copy", async () => {
+  const originalLocation = globalThis.location;
+  const originalFetch = globalThis.fetch;
+  const originalParser = globalThis.DOMParser;
+  const calls = [];
+  globalThis.location = { pathname: "/es/character/chat/bangchan-bLgrZ" };
+  globalThis.DOMParser = fakeDomParser();
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    calls.push(target);
+    if (target.includes("/character/chat/")) {
+      const scene = target.includes("/en/") ? EN_SCENE : SCENE;
+      return new Response(
+        '<script id="__NUXT_DATA__" type="application/json">' +
+          JSON.stringify(flatScene(scene)) +
+          "</script>",
+        { status: 200, headers: { "content-type": "text/html" } },
+      );
+    }
+    return new Response(JSON.stringify({ errNo: 5002, errMsg: "system busy now", data: {} }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const card = await P.scanCharacter({ locale: "page" });
+    assert.equal(card.fields.greeting, SCENE.speechText);
+    assert.equal(card.language.code, "es");
+    assert.equal(card.language.note, undefined);
+    assert.ok(calls.some((url) => url.includes("/es/character/chat/")));
+    assert.ok(!calls.some((url) => url.includes("/en/character/chat/")));
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalParser === undefined) delete globalThis.DOMParser;
+    else globalThis.DOMParser = originalParser;
+    if (originalLocation === undefined) delete globalThis.location;
+    else globalThis.location = originalLocation;
+  }
+});
+
+test("scanCharacter says so when the English fetch fails and the page copy is used", async () => {
+  const originalLocation = globalThis.location;
+  const originalFetch = globalThis.fetch;
+  globalThis.location = { pathname: "/es/character/chat/bangchan-bLgrZ" };
+  win.__NUXT__ = { data: { scene: SCENE } };
+  globalThis.fetch = async () => {
+    throw new Error("offline");
+  };
+  try {
+    const card = await P.scanCharacter();
+    assert.equal(card.fields.greeting, SCENE.speechText);
+    assert.equal(card.language.code, "es");
+    assert.match(card.language.note, /English version could not be fetched; this is the Spanish page copy/);
+  } finally {
+    delete win.__NUXT__;
+    globalThis.fetch = originalFetch;
+    if (originalLocation === undefined) delete globalThis.location;
+    else globalThis.location = originalLocation;
+  }
 });
