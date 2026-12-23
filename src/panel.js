@@ -293,8 +293,8 @@
       }
 
       // Every reader fills the same card shape, so detection lives here rather
-      // than in eight copies. Polybuzz sets its own language from the variant
-      // it fetched and is left alone.
+      // than in eight copies. A reader that already attached a language (with
+      // its own note) keeps it.
       if (NS.lang && typeof NS.lang.detectCard === "function" && !card.language) {
         card.language = NS.lang.detectCard(card);
       }
@@ -513,28 +513,38 @@
       "aria-live": "polite",
     });
 
-    // Polybuzz translates character text to the page locale. The picker makes
-    // the export language explicit; every other site has one language and gets
-    // no picker.
+    // Every reader declares its language contract. Sites that translate on the
+    // server list the languages they accept; single-version sites list just
+    // "Original text", so the Character text field is present on all of them.
     let localeSelect = null;
-    if (NS.scraper && Array.isArray(NS.scraper.localeOptions) && NS.scraper.localeOptions.length) {
-      if (!state.locale) {
-        state.locale = NS.scraper.defaultLocale || NS.scraper.localeOptions[0].value;
+    if (NS.scraper && Array.isArray(NS.scraper.localeOptions)) {
+      const options = NS.scraper.localeOptions.filter((option) => option && option.value);
+      if (options.length) {
+        if (!options.some((option) => option.value === state.locale)) {
+          const preferred = NS.scraper.defaultLocale;
+          state.locale = options.some((option) => option.value === preferred)
+            ? preferred
+            : options[0].value;
+        }
+        const single = options.length === 1;
+        localeSelect = el("select", {
+          class: "jaix-select",
+          "aria-label": "Character text language",
+          title: single
+            ? "This site publishes one version of each character; its text is exported unchanged."
+            : "Asks the site for this language version. The language row shows what the site actually returned.",
+        });
+        for (const option of options) {
+          localeSelect.appendChild(el("option", { value: option.value, text: option.label }));
+        }
+        localeSelect.value = state.locale;
+        localeSelect.addEventListener("change", () => {
+          state.locale = localeSelect.value;
+          // A card already on screen was read in the old language, so read it
+          // again at the same depth instead of leaving a stale result.
+          if (state.card && !state.busy) scan(state.deep);
+        });
       }
-      localeSelect = el("select", {
-        class: "jaix-select",
-        "aria-label": "Character text language",
-      });
-      for (const option of NS.scraper.localeOptions) {
-        localeSelect.appendChild(el("option", { value: option.value, text: option.label }));
-      }
-      localeSelect.value = state.locale;
-      localeSelect.addEventListener("change", () => {
-        state.locale = localeSelect.value;
-        // A card already on screen was read in the old language, so read it
-        // again at the same depth instead of leaving a stale result.
-        if (state.card && !state.busy) scan(state.deep);
-      });
     }
 
     // Character.ai's chat export is the CAI Tools "save chat" feature: it does

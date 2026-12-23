@@ -4,7 +4,7 @@
 
 Un'estensione per browser che legge un personaggio da **JanitorAI**, **Emochi**, **Polybuzz**, **Character.ai**, **Crushon.ai**, **Saucepan.ai**, **Chub.ai**, **Venus.chub.ai** o **WyvernChat** e lo salva come scheda personaggio portabile, così puoi farne un backup o portarlo su un altro frontend. Nessun account, nessuna compilazione, nessun server. Funziona nel tuo browser, con la tua sessione.
 
-**Novità in 0.13.0:** rilevamento automatico della lingua su ogni sito, una riga della lingua nel pannello e la lingua trasportata nei metadati JSON e PNG (`extensions.jaix.language`). **Polybuzz ora esporta la variante inglese per impostazione predefinita**, perché Polybuzz traduce il personaggio lato server in base alla lingua dell'URL: il vecchio fallback chiedeva `/es/` su un URL senza prefisso, ed è per questo che una pagina inglese produceva una scheda spagnola. Il pannello aggiunge un selettore **Character text** su Polybuzz (inglese o lingua della pagina), e la nota dice quale variante è stata letta. Tutti i dettagli nel [changelog](CHANGELOG.md) e nel [devlog](#devlog).
+**Novità in 0.14.0:** il selettore **Character text** è ora su tutti i siti supportati, non solo su Polybuzz. Emochi chiede al server uno dei 35 locale che il suo stesso client invia (`x-flow-language`) e preferisce il saluto localizzato restituito dall'API; Character.ai invia la lingua d'interfaccia scelta a `get_character_info`; Polybuzz mantiene English / Page language; e i cinque siti a versione unica (JanitorAI, Crushon.ai, Saucepan.ai, Chub.ai, WyvernChat) mostrano il campo come **Original text**, spiegando che il sito pubblica una versione e il lettore la esporta invariata. Tutti i dettagli nel [changelog](CHANGELOG.md) e nel [devlog](#devlog).
 
 > Gratis e open source. Se ti è utile e vuoi sostenere il lavoro originale, dai un'occhiata a [inkwell.rip](https://inkwell.rip). È quello che tiene in vita strumenti come questo.
 
@@ -93,7 +93,16 @@ Ogni scansione risponde ora a una domanda in più: **in che lingua è davvero qu
 - Il pannello stampa il risultato sotto l'intestazione della scheda: `English 84%`, `Spanish 71% · mixed`, più una frase che nomina i campi in disaccordo.
 - Lo stesso oggetto viaggia nell'export come `extensions.jaix.language` nel JSON V2/V3 e in entrambi i blocchi PNG. Il JSON di JanitorAI riceve una stringa `language`, e il testo semplice una riga `Language:`. Una scheda senza rilevamento viene esportata esattamente come prima.
 
-**Polybuzz è il sito che ne ha più bisogno.** Polybuzz non conserva una lingua canonica per personaggio: il suo server traduce il testo del creatore nella lingua dell'URL. `/en/character/chat/…` e `/es/character/chat/…` sono stringhe diverse per lo stesso bot, e un URL senza prefisso serve l'inglese. Il vecchio lettore ripiegava su `/es/` quando l'URL non aveva un locale, ed è per questo che una pagina inglese poteva produrre una scheda spagnola. Ora l'inglese è il valore predefinito, il locale corrente viene letto dall'URL solo quando scegli **Page language**, e la variante `/en/` viene scaricata quando la pagina è in un'altra lingua. Il selettore **Character text** del pannello rende esplicita la scelta, e la nota avverte quando pagina e file esportato non coincidono. L'estensione non traduce nulla da sola: chiede a Polybuzz la variante che scegli.
+**Il selettore Character text è su ogni sito, e dice la verità su ciascuno.** Ogni lettore dichiara il proprio contratto di lingua, così il selettore **Character text** compare nel pannello su tutti e otto i siti:
+
+- **Polybuzz** — English (predefinito) o Page language. Il server traduce il personaggio in base al locale dell'URL, quindi il selettore sceglie quale copia scaricare; cambiarlo riesegue la scansione alla stessa profondità.
+- **Emochi** — English (predefinito), Page language o uno qualsiasi dei 35 locale supportati dal client di Emochi (spagnolo, giapponese, coreano, cinese tradizionale, portoghese, tedesco, francese, arabo e gli altri). Il lettore invia `x-flow-language` a ogni chiamata API e preferisce `displayWelcomeMessage` a `welcomeMessage`. Page language si risolve come fa il client di Emochi: prima il prefisso dell'URL, poi il cookie `user_language`, poi la lingua del browser. Le letture inline anonime che l'header personalizzato renderebbe preflight ripiegano su una richiesta semplice e lo dicono nella nota della scheda; il worker di background invia l'header normalmente.
+- **Character.ai** — gli stessi 29 linguaggi che Character.ai elenca nel bundle del sito (`en English`, `es Español`, `ja 日本語`, `tw 繁體中文`, `cn 中文`, `ua Українська`…), inviati come `lang` su `get_character_info`. Predefinito English, conservando la richiesta precedente. Quando l'API non è disponibile e la scheda viene dal record catturato dalla pagina, la nota dice che la versione nella lingua richiesta non è stata ottenibile.
+- **JanitorAI, Crushon.ai, Saucepan.ai, Chub.ai/Venus.chub.ai, WyvernChat** — una sola versione scritta dall'autore, nessun parametro lingua nell'API esposta. Il selettore mostra **Original text** con un tooltip che dice che il sito pubblica una versione e il testo viene esportato invariato. Nulla è finto e nulla è tradotto localmente.
+
+L'estensione legge comunque la lingua della scheda dopo (`src/lang.js`), quindi la riga della lingua sotto la scheda riporta sempre ciò che il sito ha restituito davvero: se la versione scelta non era disponibile, la lingua rilevata e la nota lo dicono.
+
+**Polybuzz è il sito che ne ha più bisogno.** Polybuzz non conserva una lingua canonica per personaggio: il suo server traduce il testo del creatore nella lingua dell'URL. `/en/character/chat/…` e `/es/character/chat/…` sono stringhe diverse per lo stesso bot, e un URL senza prefisso serve l'inglese. Il vecchio lettore ripiegava su `/es/` quando l'URL non aveva un locale, ed è per questo che una pagina inglese poteva produrre una scheda spagnola. Ora l'inglese è il valore predefinito, il locale corrente viene letto dall'URL solo quando scegli **Page language**, e la variante `/en/` viene scaricata quando la pagina è in un'altra lingua. L'estensione non traduce nulla da sola: chiede a Polybuzz la variante che scegli.
 
 ### Perché un'estensione e non un sito web
 
@@ -129,8 +138,11 @@ Se un personaggio ha più di un lorebook, dopo la scansione profonda appare un p
 ### Emochi
 
 1. Apri un personaggio su [emochi.com](https://emochi.com) (`emochi.com/character/...`).
-2. **Quick scan** legge il payload pubblico: nome, tagline/descrizione, messaggio di benvenuto, tag, avatar, autore.
-3. **Deep scan** chiede in più la definizione dell'autore: personalità, scenario, conversazioni di esempio. Quella rotta risponde solo per i personaggi del **tuo account**; accedi prima.
+2. Scegli **Character text**: **English** (predefinito), **Page language** o uno dei locale supportati da Emochi.
+3. **Quick scan** legge il payload pubblico: nome, tagline/descrizione, messaggio di benvenuto, tag, avatar, autore.
+4. **Deep scan** chiede in più la definizione dell'autore: personalità, scenario, conversazioni di esempio. Quella rotta risponde solo per i personaggi del **tuo account**; accedi prima.
+
+Il server di Emochi localizza il saluto (`displayWelcomeMessage`) e il client API del sito invia il locale dell'interfaccia come `x-flow-language` a ogni chiamata. Il lettore invia lo stesso header; il worker di background è la rotta affidabile, e una richiesta inline semplice che la policy CORS dell'API rifiuta perde l'header con una nota nella scheda.
 
 Alcuni personaggi Emochi non hanno davvero testo di personalità o scenario salvato da nessuna parte, perché il sito li guida tramite tag e genera la persona al momento della chat. È una proprietà del personaggio, non una lettura fallita.
 
@@ -292,14 +304,14 @@ Chrome disattiva l'estensione una volta dopo l'aggiornamento, perché il manifes
 Il pannello ora dice cosa ha costruito. Il piè di pagina mostra la versione in esecuzione, e la riga di stato dopo un export PNG elenca i blocchi di testo nel file:
 
 ```
-PNG salvato - chara + ccv3 - 486 KB - v0.13.0.
+PNG salvato - chara + ccv3 - 486 KB - v0.14.0.
 ```
 
 Se quella riga elenca entrambe le chiavi, il file è corretto e il lettore guarda altrove. Se non le elenca, è fallito l'export stesso. La dimensione serve a confrontare il file su disco con quello appena costruito dal pannello; `- riquadro iniziali` significa che non è stato possibile ottenere il ritratto ed è stata disegnata la placca sfumata.
 
 Il file del report che ha motivato questa sezione è stato controllato byte per byte: un solo blocco `tEXt`, chiave `chara`, prima di `IDAT`, CRC valido e nessuna chiave `avatar` nel JSON. È la firma di 0.10.0. L'esportatore 0.11.x scrive sempre due blocchi e un campo `avatar`. Quindi, prima di tutto:
 
-1. **Controlla che il piè di pagina dica `v0.13.0`.** Se dice `v0.10.x`, `v0.11.x` o `v0.12.x`, il browser sta eseguendo una build vecchia.
+1. **Controlla che il piè di pagina dica `v0.14.0`.** Se dice da `v0.10.x` a `v0.13.x`, il browser sta eseguendo una build vecchia.
 2. **Riattiva l'estensione, poi ricarica la scheda.** Chrome disattiva una volta un'estensione non pacchettizzata quando cambiano i permessi, e una scheda già aperta conserva il vecchio content script finché non viene ricaricata. Esportare da quella scheda produce un file vecchio con un nome nuovo, che è esattamente ciò che sembra un report di «continua a fallire».
 3. **Riesporta.** I file già su disco conservano i loro byte vecchi. Scarica di nuovo il PNG dopo la ricarica.
 
@@ -381,6 +393,20 @@ Un breve resoconto, perché la forma del processo spiega perché i limiti sopra 
 ## Devlog
 
 Il resoconto di come si è arrivati davvero a ogni versione: cosa è stato provato, cosa ha fallito e cosa ha insegnato il fallimento. Il più recente per primo. La versione breve è nel [changelog](CHANGELOG.md); questa è quella lunga.
+
+### 0.14.0 — il selettore esisteva solo dove qualcuno aveva già guardato
+
+**Il report era uno screenshot: Emochi v0.13.0, riga della lingua, nessun campo Character text.** Il selettore di 0.13.0 era reale ma vincolato alla dichiarazione di `localeOptions` da parte del lettore, e solo Polybuzz lo faceva. Il campo era stato costruito per l'unico sito di cui si era inseguito il bug del locale; altrove non c'era, e si leggeva come «la funzione non esiste qui».
+
+**La correzione è stata guardare cosa supporta davvero ogni sito invece di assumere che gli otto fossero uguali.** Sono emersi tre gruppi:
+
+- **Emochi traduce sul server.** Il bundle del sito ha un intercettore axios che marca ogni chiamata API con `x-flow-language`, risolto dal prefisso di locale nell'URL, dal cookie `user_language` o dalla lingua del browser, contro una tabella fissa di 35 codici. Il payload del prompt ha `welcomeMessage`, `rawWelcomeMessage` e `displayWelcomeMessage`, e il sito disegna `displayWelcomeMessage || welcomeMessage`. Il lettore non inviava header e preferiva il `welcomeMessage` non localizzato. Ora rispecchia il sito: `x-flow-language` su ogni chiamata, `displayWelcomeMessage` davanti agli altri, Page language risolto come lo risolve il sito. Un header personalizzato rende non semplice un fetch anonimo, quindi il percorso inline cattura il fallimento CORS e riprova senza, annotandolo; il worker di background lo invia normalmente.
+- **Character.ai accetta un `lang`.** Il sito invia `lang: r` a `POST neo.character.ai/character/v1/get_character_info`; il lettore aveva `lang: "en"` fisso in entrambi i punti. La tabella locale del bundle ha dato i 29 codici ed etichette (`en` fino a `ua`, con le grafie Character.ai `cn`, `tw`, `cz`, `gr`, `se`). Il valore scelto viaggia su `get_character_info` e sul retry con cookie; `get_character` (personaggi propri) resta `{ external_id }` soltanto, perché non è mai stato dimostrato che quell'endpoint accetti una lingua.
+- **Cinque siti pubblicano una sola versione.** JanitorAI, Crushon.ai, Saucepan.ai, Chub.ai/Venus e WyvernChat non espongono un parametro lingua negli endpoint che i lettori chiamano. Quei lettori dichiarano ora un'unica opzione onesta, **Original text**, con tooltip che dice che il sito pubblica una versione e il testo viene esportato invariato. Il campo compare ovunque; non finge di tradurre.
+
+**Un pannello, un contratto.** `panel.js` disegna il campo per ogni lettore con `localeOptions` non vuoto, ripiega su `defaultLocale` se la scelta salvata non è nella lista, e riscandisce solo al cambio. Nulla negli esportatori né nel rilevatore è cambiato: la lingua che il sito restituisce è ancora quella che `src/lang.js` rileva e che la nota descrive.
+
+**Verificato:** `node --test` 187 verdi — nuova copertura per lista locale, header, fallback e `displayWelcomeMessage` di Emochi, `lang` di Character.ai su `get_character_info` contro il corpo intatto di `get_character`, e `test/panel.test.mjs` che monta il pannello reale in Node su tutti e otto i lettori (campo presente, opzioni e default coerenti, tooltip versione unica, riscansione alla stessa profondità al cambio). `node --check` pulito su tutti i file toccati. **Non verificato:** una risposta dell'API Emochi con sessione in un locale scelto (il backend risponde Cloudflare 403 a questa sessione), né letture con sessione di Character.ai / JanitorAI / Crushon — l'evidenza è il bundle del sito e le forme di richiesta esistenti.
 
 ### 0.13.0 — la lingua era nell'URL, e la scheda non diceva quale
 
@@ -502,7 +528,8 @@ Versione breve:
 
 | Versione | Cosa è arrivato |
 |---|---|
-| 0.13.0 | Rilevamento automatico della lingua su ogni sito (`src/lang.js`), lingua nel pannello e in `extensions.jaix.language` di JSON/PNG; Polybuzz esporta inglese per impostazione predefinita con selettore della lingua della pagina e senza il fallback `/es/`; 176 test |
+| 0.14.0 | Selettore **Character text** su tutti i siti: Emochi invia `x-flow-language` con `en` / `page` / 35 locale; Character.ai invia `lang` su `get_character_info` con 29 locale; Polybuzz mantiene English / Page language; JanitorAI, Crushon, Saucepan, Chub/Venus e Wyvern mostrano **Original text** con onestà; 187 test |
+| 0.13.0 | Rilevamento automatico della lingua su ogni sito (`src/lang.js`), lingua nel pannello e in `extensions.jaix.language` di JSON/PNG; Polybuzz esporta inglese per impostazione predefinita e il fallback `/es/` è sparito; 176 test |
 | 0.12.0 | Lettori per Chub.ai, Venus.chub.ai e WyvernChat; definizione di JanitorAI recuperata dal deposito di idratazione; **Save chat** di Character.ai (JSONL Tavern, JSON, Markdown, dialogo di esempio, Oobabooga); voci complete di `character_book` ed estensioni della scheda; PNG verificato in un browser reale; 137 test |
 | 0.11.2 | Il ritratto sopravvive a un worker non disponibile (worker e poi carica diretta), gli errori vengono nominati, il trail di Character.ai dice cosa ha restituito ogni endpoint; 111 test |
 | 0.11.1 | Il pannello mostra la versione in esecuzione e i blocchi del PNG scritto; il JSON porta anche i campi piatti V1; 107 test |
@@ -531,6 +558,7 @@ Versione breve:
 - [x] **Aggiungere il supporto a Saucepan AI.** Fatto in 0.10.0. I companion pubblici si esportano con la Description e con ogni messaggio iniziale pubblico; la definizione e i lorebook richiedono una sessione attiva, e la definizione anche l'interruttore Definition Visibility dell'autore. Le rotte definizione ed editable sono documentate dal codice del client che le consuma, non da una chiamata autenticata; se una ti torna vuota, un issue con il messaggio del pannello è esattamente ciò che serve.
 - [x] **Importazione JSON di Tavo: confermare quale campo avatar legge.** Risposto in 0.12.0. L'oggetto personaggio di Tavo espone `avatar` (URL o percorso), il suo importatore accetta un wrapper CCv3 completo o un oggetto `data` nudo, e il suo APK 1.9.0 non contiene la stringa `avatar_url`. Il JSON scrive il ritratto in `avatar`, `data.avatar` e `data.extensions.avatar`; il PNG resta la via documentata quando l'immagine deve arrivare con la scheda.
 - [x] **Supporto WyvernChat.com.** Fatto in 0.12.0. Risolvono sia gli slug id sia quelli personalizzati, i lorebook si leggono in Deep scan, e la mappatura segue l'esportatore V2 di Wyvern (`pre_history_instructions` → `system_prompt`, `character_note` → `extensions.depth_prompt`).
+- [x] **Mostrare il selettore Character text su ogni piattaforma.** Fatto in 0.14.0. Emochi e Character.ai inviano la lingua server scelta (35 e 29 locale, presi dai rispettivi bundle); Polybuzz mantiene English / Page language; i cinque siti a versione unica mostrano **Original text** con tooltip. `test/panel.test.mjs` monta il pannello reale su ogni lettore in Node e verifica che il selettore compaia e passi il locale a `scanCharacter`.
 - [x] **Rilevare automaticamente la lingua di ogni personaggio.** Fatto in 0.13.0. `src/lang.js` usa conteggio delle scritture e punteggio delle parole funzionali, senza modello, rete o dipendenze. Il pannello mostra lingua e confidenza, le schede miste nominano i campi discordanti, e il risultato viaggia nel JSON e nel PNG come `extensions.jaix.language`.
 - [x] **Polybuzz esporta spagnolo quando la pagina è in inglese.** Corretto in 0.13.0. Il lettore aveva un fallback fisso `/es/` per URL senza locale; Polybuzz traduce il testo per lingua dell'URL, e l'URL senza prefisso è inglese. Ora l'inglese è il valore predefinito, **Page language** mantiene il locale dell'URL, e la nota dice quale variante è stata letta. L'estensione chiede la variante a Polybuzz; non traduce mai il testo da sola.
 - [ ] **Verificare i lettori Character.ai e Crushon.ai con una sessione attiva.** Entrambi gli host rispondono `403` di Cloudflare alla macchina su cui è stata costruita questa versione, quindi i contratti sono verificati ma la lettura dal vivo no. Se uno dei due lettori non funziona per te, un issue con il messaggio del pannello è esattamente ciò che serve.

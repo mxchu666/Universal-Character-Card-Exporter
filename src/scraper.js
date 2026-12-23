@@ -179,6 +179,12 @@
   }
 
   const s = (v) => (typeof v === "string" ? v.trim() : "");
+
+  // JanitorAI publishes one creator-written version of each character; the
+  // panel still shows the Character text field so the UI is the same on every
+  // site, with the single version this reader actually returns.
+  const LOCALE_OPTIONS = [{ value: "source", label: "Original text" }];
+  const DEFAULT_LOCALE = "source";
   const arrStr = (v) =>
     Array.isArray(v) ? v.map(s).filter(Boolean) : [];
 
@@ -755,5 +761,7 @@
     flightPayload,
     scriptPayloads,
     stripAttributionBoilerplate,
+    localeOptions: LOCALE_OPTIONS,
+    defaultLocale: DEFAULT_LOCALE,
   };
 })();

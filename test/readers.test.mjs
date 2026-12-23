@@ -118,10 +118,91 @@ test("Character.ai tries the owned-character endpoint before the public one", as
     assert.ok(calls[0].url.endsWith("/get_character"));
     assert.ok(calls[1].url.endsWith("/get_character_info"));
     assert.equal(JSON.parse(calls[0].body).external_id, "x");
+    assert.equal(JSON.parse(calls[1].body).lang, "en");
   } finally {
     globalThis.fetch = realFetch;
     if (hadChrome) globalThis.chrome = oldChrome;
     else delete globalThis.chrome;
+  }
+});
+
+test("Character.ai exposes its language table and sends the chosen lang", async () => {
+  const values = CAI.localeOptions.map((option) => option.value);
+  assert.equal(CAI.defaultLocale, "en");
+  assert.ok(values.includes("en") && values.includes("es") && values.includes("ja") && values.includes("tw"));
+  assert.equal(new Set(values).size, values.length);
+  assert.equal(CAI.localeFor({ locale: "es" }), "es");
+  assert.equal(CAI.localeFor({ locale: "not-a-locale" }), "en");
+
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  const hadChrome = Object.hasOwn(globalThis, "chrome");
+  const oldChrome = globalThis.chrome;
+  globalThis.chrome = undefined;
+  H.tokenHeader = () => "Token abc";
+  H.token = () => "abc";
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: init && init.body });
+    if (/get_character$/.test(String(url))) {
+      return new Response(JSON.stringify({ character: [] }), { status: 200 });
+    }
+    return new Response(
+      JSON.stringify({ character: { name: "Mira", external_id: "x", description: "Mantiene la luz." } }),
+      { status: 200 },
+    );
+  };
+  try {
+    const out = await CAI.fetchCharacter("x", "es");
+    assert.equal(out.character.name, "Mira");
+    const neo = calls.find((call) => /get_character_info$/.test(call.url));
+    assert.equal(JSON.parse(neo.body).lang, "es");
+    const card = await CAI.scanCharacter({ id: "x", locale: "ja" });
+    assert.equal(card.name, "Mira");
+    const scanNeo = calls[calls.length - 1];
+    assert.equal(JSON.parse(scanNeo.body).lang, "ja");
+  } finally {
+    globalThis.fetch = realFetch;
+    if (hadChrome) globalThis.chrome = oldChrome;
+    else delete globalThis.chrome;
+  }
+});
+
+test("every reader declares the Character text contract", () => {
+  const files = [
+    "scraper.js",
+    "emochi.js",
+    "polybuzz.js",
+    "cai.js",
+    "crushon.js",
+    "saucepan.js",
+    "chub.js",
+    "wyvern.js",
+  ];
+  for (const file of files) {
+    const fake = { addEventListener() {} };
+    new Function("window", read(file))(fake);
+    const scraper = fake.JAIX && fake.JAIX.scraper;
+    assert.ok(scraper, file + " did not register a reader");
+    assert.ok(Array.isArray(scraper.localeOptions) && scraper.localeOptions.length, file + " has no localeOptions");
+    const values = scraper.localeOptions.map((option) => option.value);
+    assert.equal(new Set(values).size, values.length, file + " repeats a locale value");
+    for (const option of scraper.localeOptions) {
+      assert.ok(option.value && option.label, file + " has an incomplete option");
+    }
+    assert.ok(values.includes(scraper.defaultLocale), file + " defaultLocale is not an option");
+  }
+  const fixed = [
+    "scraper.js",
+    "crushon.js",
+    "saucepan.js",
+    "chub.js",
+    "wyvern.js",
+  ];
+  for (const file of fixed) {
+    const fake = { addEventListener() {} };
+    new Function("window", read(file))(fake);
+    assert.deepEqual(fake.JAIX.scraper.localeOptions, [{ value: "source", label: "Original text" }]);
+    assert.equal(fake.JAIX.scraper.defaultLocale, "source");
   }
 });
 

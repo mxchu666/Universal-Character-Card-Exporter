@@ -13,6 +13,12 @@
 
   const s = (v) => (typeof v === "string" ? v.trim() : "");
 
+  // Crushon publishes one creator-written version of each character; the panel
+  // still shows the Character text field with the single version this reader
+  // returns.
+  const LOCALE_OPTIONS = [{ value: "source", label: "Original text" }];
+  const DEFAULT_LOCALE = "source";
+
   function currentCharacterId() {
     if (typeof location === "undefined") return null;
     const path = location.pathname.match(/\/character\/([A-Za-z0-9_-]{4,})/);
@@ -163,6 +169,8 @@
     dialogueText,
     tagList,
     scanCharacter,
+    localeOptions: LOCALE_OPTIONS,
+    defaultLocale: DEFAULT_LOCALE,
     hint: "Reads the character Crushon renders on its page: name, description, personality, greeting, tags and example dialogue.",
   };
 })();

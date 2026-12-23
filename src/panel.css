@@ -603,7 +603,7 @@
   line-height: 1.45;
 }
 
-/* Polybuzz only: the language the server should render the card in. */
+/* Character text: the language the site should render the card in. */
 .jaix-langfield {
   display: flex;
   align-items: center;

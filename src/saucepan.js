@@ -55,6 +55,12 @@
 
   const s = (v) => (typeof v === "string" ? v.trim() : "");
 
+  // Saucepan publishes one creator-written version of each companion; the panel
+  // still shows the Character text field with the single version this reader
+  // returns.
+  const LOCALE_OPTIONS = [{ value: "source", label: "Original text" }];
+  const DEFAULT_LOCALE = "source";
+
   function currentCharacterId() {
     if (typeof location === "undefined") return null;
     const path = location.pathname.match(
@@ -441,6 +447,8 @@
     normalizeCompanion,
     normalizeLorebookEntry,
     scanCharacter,
+    localeOptions: LOCALE_OPTIONS,
+    defaultLocale: DEFAULT_LOCALE,
     hint: "Reads the Saucepan companion the page is showing: name, tagline, description, tags, starting message and, when the creator left it open, the full definition. Deep adds its lorebooks.",
   };
 })();

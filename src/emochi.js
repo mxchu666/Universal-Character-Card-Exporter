@@ -7,6 +7,91 @@
   const API_BASE = "https://emochi-backend-k8s.flowgpt.com";
   const TIMEOUT_MS = 20000;
 
+  // Emochi's own locale table (`SUPPORTED_LOCALES` and `toSupportedLocale` in
+  // the site bundle). Its API client sends the chosen locale on every request as
+  // `x-flow-language`; the reader sends the same header and lets the server
+  // decide which fields it localizes. English is the default, matching the
+  // extension's previous header-less reads.
+  const DEFAULT_LOCALE = "en";
+  const LOCALES = [
+    ["es-ES", "Spanish"],
+    ["fr-FR", "French"],
+    ["it-IT", "Italian"],
+    ["pt-BR", "Portuguese (Brazil)"],
+    ["pt-PT", "Portuguese (Portugal)"],
+    ["de-DE", "German"],
+    ["tr-TR", "Turkish"],
+    ["pl-PL", "Polish"],
+    ["ru-RU", "Russian"],
+    ["id-ID", "Indonesian"],
+    ["zh-TW", "Chinese (Traditional)"],
+    ["ja-JP", "Japanese"],
+    ["ko-KR", "Korean"],
+    ["th-TH", "Thai"],
+    ["vi-VN", "Vietnamese"],
+    ["bg-BG", "Bulgarian"],
+    ["cs-CZ", "Czech"],
+    ["el-GR", "Greek"],
+    ["fi-FI", "Finnish"],
+    ["hi-IN", "Hindi"],
+    ["hr-HR", "Croatian"],
+    ["hu-HU", "Hungarian"],
+    ["lt-LT", "Lithuanian"],
+    ["nl-NL", "Dutch"],
+    ["ro-RO", "Romanian"],
+    ["sv-SE", "Swedish"],
+    ["uk-UA", "Ukrainian"],
+    ["ms-MY", "Malay"],
+    ["ar-SA", "Arabic"],
+    ["tl-PH", "Filipino"],
+    ["bn-BD", "Bengali"],
+    ["he-IL", "Hebrew"],
+    ["da-DK", "Danish"],
+    ["nb-NO", "Norwegian"],
+  ];
+  const LOCALE_OPTIONS = [
+    { value: DEFAULT_LOCALE, label: "English" },
+    { value: "page", label: "Page language" },
+    ...LOCALES.map(([value, label]) => ({ value, label })),
+  ];
+  const LOCALE_ALIASES = {
+    en: "en",
+    es: "es-ES",
+    fr: "fr-FR",
+    it: "it-IT",
+    pt: "pt-BR",
+    de: "de-DE",
+    tr: "tr-TR",
+    pl: "pl-PL",
+    ru: "ru-RU",
+    id: "id-ID",
+    zh: "zh-TW",
+    ja: "ja-JP",
+    ko: "ko-KR",
+    th: "th-TH",
+    vi: "vi-VN",
+    bg: "bg-BG",
+    cs: "cs-CZ",
+    el: "el-GR",
+    fi: "fi-FI",
+    hi: "hi-IN",
+    hr: "hr-HR",
+    hu: "hu-HU",
+    lt: "lt-LT",
+    nl: "nl-NL",
+    ro: "ro-RO",
+    sv: "sv-SE",
+    uk: "uk-UA",
+    ms: "ms-MY",
+    ar: "ar-SA",
+    tl: "tl-PH",
+    bn: "bn-BD",
+    he: "he-IL",
+    da: "da-DK",
+    nb: "nb-NO",
+  };
+  const SUPPORTED_LOCALES = new Set([DEFAULT_LOCALE, ...LOCALES.map(([value]) => value)]);
+
   // Emochi URLs look like /character/<slug>-<8 hex>/chat; the API accepts that
   // whole slug as the id. The Lab (Story, Soundstage, LiveRoom) addresses its
   // content under /lab/..., so the trailing path segment is taken as the id and
@@ -68,9 +153,11 @@
   function fetchViaBackground(url, headers) {
     return new Promise((resolve) => {
       let settled = false;
+      let timer = null;
       const finish = (value) => {
         if (settled) return;
         settled = true;
+        if (timer) clearTimeout(timer);
         resolve(value);
       };
       try {
@@ -84,7 +171,7 @@
       } catch {
         return finish(null);
       }
-      setTimeout(() => finish(null), TIMEOUT_MS);
+      timer = setTimeout(() => finish(null), TIMEOUT_MS);
     });
   }
 
@@ -95,10 +182,11 @@
     return err;
   }
 
-  async function fetchJson(path, session) {
+  async function fetchJson(path, session, locale, readState) {
     const url = API_BASE + path;
     const bearer = session && session.bearer;
     const headers = { Accept: "application/json" };
+    if (locale) headers["x-flow-language"] = locale;
     // An Authorization header makes the request preflighted, and the API sends no
     // Access-Control-Allow-Headers - the browser drops it before it is ever sent.
     // Authorized reads therefore originate in the service worker, where CORS does not apply.
@@ -114,19 +202,79 @@
     }
     if (bearer) throw httpError(0, "no background worker");
 
-    // Anonymous reads are simple requests: no preflight, so they work inline.
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+    async function inlineJson(requestHeaders) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+      try {
+        const res = await fetch(url, { headers: requestHeaders, signal: ctrl.signal });
+        if (!res.ok) throw httpError(res.status, "");
+        return await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     try {
-      const res = await fetch(url, { headers, signal: ctrl.signal });
-      if (!res.ok) throw httpError(res.status, "");
-      return await res.json();
-    } finally {
-      clearTimeout(timer);
+      return await inlineJson(headers);
+    } catch (error) {
+      // Anonymous reads are simple requests; the language header is what turns
+      // one into a preflighted request the API refuses. Keep the card readable
+      // by dropping only that header and saying so in the scan note.
+      if (!error || error.name !== "TypeError" || !headers["x-flow-language"]) throw error;
+      if (readState) readState.skippedLocale = true;
+      return await inlineJson({ Accept: "application/json" });
     }
   }
 
   const s = (v) => (typeof v === "string" ? v.trim() : "");
+
+  function normalizeLocale(raw) {
+    const value = s(raw).replace(/_/g, "-");
+    if (!value) return "";
+    const [base, region] = value.split("-", 2);
+    const code = region ? base.toLowerCase() + "-" + region.toUpperCase() : base.toLowerCase();
+    if (SUPPORTED_LOCALES.has(code)) return code;
+    return LOCALE_ALIASES[base.toLowerCase()] || "";
+  }
+
+  function cookieLocale() {
+    if (typeof document === "undefined" || typeof document.cookie !== "string") return "";
+    for (const part of document.cookie.split(/;\s*/)) {
+      const index = part.indexOf("=");
+      if (index < 0 || part.slice(0, index) !== "user_language") continue;
+      try {
+        return normalizeLocale(decodeURIComponent(part.slice(index + 1)));
+      } catch {
+        return "";
+      }
+    }
+    return "";
+  }
+
+  function pathLocale() {
+    if (typeof location === "undefined") return "";
+    const match = location.pathname.match(/^\/([a-zA-Z]{2}(?:-[a-zA-Z]{2})?)(?:\/|$)/);
+    return match ? normalizeLocale(match[1]) : "";
+  }
+
+  function browserLocale() {
+    if (typeof navigator === "undefined") return "";
+    const raw = (navigator.languages && navigator.languages[0]) || navigator.language || "";
+    return normalizeLocale(raw);
+  }
+
+  // Mirrors Emochi's `resolveRuntimeLocale`: the URL prefix wins, then the
+  // user_language cookie, then the browser preference, then English.
+  function pageLocale() {
+    return pathLocale() || cookieLocale() || browserLocale() || "";
+  }
+
+  function localeFor(opts) {
+    const wanted = s(opts && opts.locale);
+    if (wanted && wanted !== "page") return normalizeLocale(wanted) || DEFAULT_LOCALE;
+    if (wanted === "page") return pageLocale() || DEFAULT_LOCALE;
+    return DEFAULT_LOCALE;
+  }
 
   function tagNames(v) {
     if (!Array.isArray(v)) return [];
@@ -285,7 +433,7 @@
         description: s(p.description),
         personality: s(p.personality),
         scenario: s(p.scenario),
-        greeting: s(p.welcomeMessage) || s(p.displayWelcomeMessage) || s(p.rawWelcomeMessage),
+        greeting: s(p.displayWelcomeMessage) || s(p.welcomeMessage) || s(p.rawWelcomeMessage),
         altGreetings: [],
         exampleDialogue: exampleDialogue(p.exampleConversation) || exampleDialogue(p.characterExampleConversation) || s(p.characterExampleConversation),
       },
@@ -475,9 +623,11 @@
     }
     const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
     if (onProgress) onProgress("Fetching character...");
+    const wantedLocale = localeFor(opts);
+    const readState = { skippedLocale: false };
     let data;
     try {
-      data = await fetchJson("/prompt/" + encodeURIComponent(id));
+      data = await fetchJson("/prompt/" + encodeURIComponent(id), null, wantedLocale, readState);
     } catch (e) {
       e.friendly = friendlyFor(e);
       throw e;
@@ -502,7 +652,7 @@
         let filled = false;
         for (const route of routes) {
           try {
-            const body = await fetchJson(route.path, session);
+            const body = await fetchJson(route.path, session, wantedLocale, readState);
             // A conversation is only about this character when it names it.
             if (route.marker && !JSON.stringify(body).includes(route.marker)) {
               failures.push({ label: route.label, answered: true, reason: "no snapshot" });
@@ -545,6 +695,14 @@
         .filter(Boolean)
         .join(" ");
     }
+    if (readState.skippedLocale) {
+      card.note = [
+        card.note,
+        "Emochi's language request needs the extension's background worker; this card was read with the site's default language.",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    }
     return card;
   }
 
@@ -553,6 +711,14 @@
     isLabPage,
     readBearer,
     readUserId,
+    normalizeLocale,
+    pathLocale,
+    cookieLocale,
+    browserLocale,
+    pageLocale,
+    localeFor,
+    localeOptions: LOCALE_OPTIONS,
+    defaultLocale: DEFAULT_LOCALE,
     scanCharacter,
     normalizePrompt,
     mergeCreator,

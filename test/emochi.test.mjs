@@ -328,3 +328,124 @@ test("currentCharacterId reads the slug out of an Emochi character URL", () => {
     else globalThis.location = oldLocation;
   }
 });
+
+// --- Character text picker and language request ------------------------------
+
+test("Emochi exposes the full Character text contract", () => {
+  assert.equal(E.defaultLocale, "en");
+  assert.deepEqual(E.localeOptions.slice(0, 2), [
+    { value: "en", label: "English" },
+    { value: "page", label: "Page language" },
+  ]);
+  const values = E.localeOptions.map((option) => option.value);
+  assert.equal(new Set(values).size, values.length);
+  for (const code of ["en", "es-ES", "fr-FR", "pt-BR", "pt-PT", "de-DE", "ja-JP", "ko-KR", "zh-TW", "ar-SA", "page"]) {
+    assert.ok(values.includes(code), "missing " + code);
+  }
+  for (const option of E.localeOptions) assert.ok(option.label);
+  assert.equal(E.normalizeLocale("pt_br"), "pt-BR");
+  assert.equal(E.normalizeLocale("es"), "es-ES");
+  assert.equal(E.normalizeLocale("xx-YY"), "");
+  assert.equal(E.localeFor({}), "en");
+  assert.equal(E.localeFor({ locale: "ja-JP" }), "ja-JP");
+  assert.equal(E.localeFor({ locale: "es" }), "es-ES");
+  assert.equal(E.localeFor({ locale: "xx-YY" }), "en");
+});
+
+test("Emochi resolves Page language from URL, cookie and browser", () => {
+  const originalLocation = globalThis.location;
+  const originalDocument = globalThis.document;
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  try {
+    globalThis.location = { pathname: "/ja-JP/character/mrs-morgan-8793148e/chat" };
+    assert.equal(E.pathLocale(), "ja-JP");
+    assert.equal(E.localeFor({ locale: "page" }), "ja-JP");
+
+    globalThis.location = { pathname: "/character/mrs-morgan-8793148e/chat" };
+    globalThis.document = { cookie: "theme=dark; user_language=fr-FR" };
+    assert.equal(E.cookieLocale(), "fr-FR");
+    assert.equal(E.localeFor({ locale: "page" }), "fr-FR");
+
+    globalThis.document = { cookie: "" };
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { languages: ["de-DE", "en"] },
+    });
+    assert.equal(E.browserLocale(), "de-DE");
+    assert.equal(E.localeFor({ locale: "page" }), "de-DE");
+  } finally {
+    if (originalLocation === undefined) delete globalThis.location;
+    else globalThis.location = originalLocation;
+    if (originalDocument === undefined) delete globalThis.document;
+    else globalThis.document = originalDocument;
+    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+  }
+});
+
+test("normalizePrompt prefers the site's localized display greeting", () => {
+  const localized = E.normalizePrompt({
+    title: "Mrs. Morgan",
+    welcomeMessage: "Hello.",
+    displayWelcomeMessage: "こんにちは。",
+    rawWelcomeMessage: "Raw.",
+  });
+  assert.equal(localized.fields.greeting, "こんにちは。");
+  const plain = E.normalizePrompt({
+    title: "Mrs. Morgan",
+    welcomeMessage: "Hello.",
+    rawWelcomeMessage: "Raw.",
+  });
+  assert.equal(plain.fields.greeting, "Hello.");
+});
+
+test("scanCharacter sends x-flow-language for the chosen locale", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), headers: (init && init.headers) || {} });
+    return new Response(
+      JSON.stringify({
+        prompt: {
+          id: "x",
+          title: "Mrs. Morgan",
+          welcomeMessage: "Hello.",
+          displayWelcomeMessage: "こんにちは。",
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  try {
+    const card = await E.scanCharacter({ id: "x", locale: "ja-JP" });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].headers["x-flow-language"], "ja-JP");
+    assert.equal(card.fields.greeting, "こんにちは。");
+    await E.scanCharacter({ id: "x" });
+    assert.equal(calls[1].headers["x-flow-language"], "en");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("scanCharacter falls back to a simple request when the language header cannot be sent inline", async () => {
+  const originalFetch = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    const headers = (init && init.headers) || {};
+    seen.push(headers);
+    if (headers["x-flow-language"]) throw new TypeError("Failed to fetch");
+    return new Response(
+      JSON.stringify({ prompt: { id: "x", title: "Mrs. Morgan", welcomeMessage: "Hello." } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  try {
+    const card = await E.scanCharacter({ id: "x", locale: "fr-FR" });
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0]["x-flow-language"], "fr-FR");
+    assert.equal(seen[1]["x-flow-language"], undefined);
+    assert.match(card.note, /default language/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

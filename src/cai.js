@@ -22,7 +22,51 @@
   ];
   const AVATAR_BASE = "https://characterai.io/i/400/static/avatars/";
 
+  // Character.ai's own interface-language table (`ALLOWED_LANGUAGES` and the
+  // locale list in its web bundle). The site sends the value as `lang` on
+  // `get_character_info`; the reader sends the same value so the site can serve
+  // the localized record. English stays the default.
+  const DEFAULT_LOCALE = "en";
+  const LOCALES = [
+    ["en", "English"],
+    ["es", "Spanish"],
+    ["fr", "French"],
+    ["it", "Italian"],
+    ["pt", "Portuguese"],
+    ["de", "German"],
+    ["tr", "Turkish"],
+    ["pl", "Polish"],
+    ["ru", "Russian"],
+    ["id", "Indonesian"],
+    ["cn", "Chinese (Simplified)"],
+    ["tw", "Chinese (Traditional)"],
+    ["ja", "Japanese"],
+    ["ko", "Korean"],
+    ["th", "Thai"],
+    ["vi", "Vietnamese"],
+    ["bg", "Bulgarian"],
+    ["cz", "Czech"],
+    ["gr", "Greek"],
+    ["fi", "Finnish"],
+    ["hi", "Hindi"],
+    ["hr", "Croatian"],
+    ["hu", "Hungarian"],
+    ["lt", "Lithuanian"],
+    ["nl", "Dutch"],
+    ["no", "Norwegian"],
+    ["ro", "Romanian"],
+    ["se", "Swedish"],
+    ["ua", "Ukrainian"],
+  ];
+  const LOCALE_OPTIONS = LOCALES.map(([value, label]) => ({ value, label }));
+  const LOCALE_CODES = new Set(LOCALES.map(([value]) => value));
+
   const s = (v) => (typeof v === "string" ? v.trim() : "");
+
+  function localeFor(opts) {
+    const wanted = s(opts && opts.locale);
+    return LOCALE_CODES.has(wanted) ? wanted : DEFAULT_LOCALE;
+  }
 
   // /character/<external_id> and the older /chat?char=<external_id> both address
   // the same record.
@@ -166,8 +210,9 @@
     return null;
   }
 
-  async function fetchCharacter(id) {
+  async function fetchCharacter(id, locale) {
     const auth = readAuthHeader() || (readToken() ? "Token " + readToken() : "");
+    const lang = localeFor({ locale });
     const attempts = [];
     // `get_character` is the stronger endpoint: it includes the definition, but
     // only for a character the signed-in account owns. `get_character_info`
@@ -176,7 +221,7 @@
     // an empty character for someone else's bot.
     const urls = auth ? [OWNED, NEO, ...PLUS] : [NEO, ...PLUS];
     for (const url of urls) {
-      const body = url === OWNED ? { external_id: id } : { external_id: id, lang: "en" };
+      const body = url === OWNED ? { external_id: id } : { external_id: id, lang };
       for (const transport of ["page", "worker"]) {
         const reply =
           transport === "page"
@@ -190,7 +235,7 @@
     // Cookie-only last try: if the site moved the session back onto cookies, the
     // header is not what it wants, and an empty Authorization is the right request.
     if (auth) {
-      const reply = await pageFetch(NEO, "", { external_id: id, lang: "en" });
+      const reply = await pageFetch(NEO, "", { external_id: id, lang });
       note(attempts, "page(cookie)", NEO, reply, whyEmpty(reply));
       const parsed = reply && reply.ok ? unwrap(reply.body) : null;
       if (parsed) return { character: parsed, attempts };
@@ -408,13 +453,17 @@
     const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
     if (onProgress) onProgress("Reading Character.ai...");
 
+    const lang = localeFor(opts);
     let record = null;
     let attempts = [];
+    let live = false;
     const auth = readAuthHeader();
-    if (auth || readToken()) {
-      const reply = await fetchCharacter(id);
+    const hadSession = Boolean(auth || readToken());
+    if (hadSession) {
+      const reply = await fetchCharacter(id, lang);
       record = reply.character;
       attempts = reply.attempts;
+      live = Boolean(record);
     }
     if (!record) record = harvested(id);
     if (!record) {
@@ -432,7 +481,20 @@
       err.attempts = attempts;
       throw err;
     }
-    return normalizeCharacter(record);
+    const card = normalizeCharacter(record);
+    if (!live && lang !== DEFAULT_LOCALE) {
+      const chosen = LOCALE_OPTIONS.find((option) => option.value === lang);
+      const label = chosen ? chosen.label : lang;
+      card.note = [
+        card.note,
+        hadSession
+          ? "Character.ai didn't return the " + label + " version; this card is the record the page already had."
+          : "Character.ai's API session was unavailable, so the " + label + " version couldn't be requested; this card is the record the page already had.",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    }
+    return card;
   }
 
   // ---- Chat export (the CAI Tools "save chat" feature) ---------------------
@@ -651,6 +713,9 @@
     harvested,
     pageHtmlCharacter,
     normalizeCharacter,
+    localeFor,
+    localeOptions: LOCALE_OPTIONS,
+    defaultLocale: DEFAULT_LOCALE,
     scanCharacter,
     hint: "Reads the Character.ai record the page itself loads: name, tagline, About text, greeting, and the Definition when the creator made it public. On a chat page, Save chat exports the conversation as JSONL, JSON, Markdown and example dialogue.",
   };

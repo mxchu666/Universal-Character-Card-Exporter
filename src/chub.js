@@ -19,6 +19,11 @@
   const API = "https://api.chub.ai";
 
   const s = (v) => (typeof v === "string" ? v.trim() : "");
+
+  // Chub publishes one creator-written version of each card; the panel still
+  // shows the Character text field with the single version this reader returns.
+  const LOCALE_OPTIONS = [{ value: "source", label: "Original text" }];
+  const DEFAULT_LOCALE = "source";
   const arrStr = (v) =>
     Array.isArray(v) ? v.map((x) => s(typeof x === "string" ? x : x && x.name)).filter(Boolean) : [];
 
@@ -310,6 +315,8 @@
     normalizeEntry,
     lorebookFromNode,
     scanCharacter,
+    localeOptions: LOCALE_OPTIONS,
+    defaultLocale: DEFAULT_LOCALE,
     hint: "Reads Chub's public card definition and, on Deep scan, the embedded and linked lorebooks. Works on Chub.ai and Venus.chub.ai.",
   };
 })();

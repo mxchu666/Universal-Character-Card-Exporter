@@ -6,6 +6,21 @@ The narrative version — how a decision was reached, what was tried and failed 
 
 ---
 
+## 0.14.0
+
+**The Character text picker is now on every supported site, and each site is honest about what it can serve.**
+
+- **The report was a screenshot.** Emochi at 0.13.0 showed the detected-language row but no **Character text** picker, because the 0.13.0 picker only rendered when a reader declared `localeOptions` and only Polybuzz did. Every reader now declares its language contract and the field renders everywhere.
+- **Emochi: server-side localization, 35 locales.** The site's own bundle sends `x-flow-language` from an axios interceptor, resolved from the URL prefix, the `user_language` cookie, then the browser language, against a fixed list of 35 codes. The reader sends the same header on every `/prompt/...` and deep-scan route, prefers `displayWelcomeMessage` over `welcomeMessage` (as the site's UI does), and offers English (default), Page language, or any of the 35 codes. Anonymous inline reads are simple requests; if the custom header makes the API refuse the CORS preflight, the reader retries without it and says so in the card note. The background worker sends the header normally.
+- **Character.ai: 29 languages on `get_character_info`.** The reader had `lang: "en"` hard-coded in both request bodies. The site bundle's locale table (`en English`, `es Español`, … `ua Українська`) is now the picker list, the default is still English, and the chosen code is sent as `lang` on `get_character_info`, the `plus.character.ai` fallback and the cookie retry. `get_character` (owned characters) keeps its `{ external_id }` body untouched. If the API is unavailable and the card comes from the page's harvested record, the note says the requested language version could not be requested.
+- **Polybuzz unchanged.** English (default) / Page language. Changing any picker rescans the card at the same depth, so the visible result matches the selection.
+- **JanitorAI, Crushon.ai, Saucepan.ai, Chub.ai/Venus.chub.ai, WyvernChat: Original text.** None of their endpoints takes a language parameter. Each reader declares one honest option, **Original text**, with a tooltip: the site publishes one version, exported unchanged. Nothing is faked and nothing is translated locally.
+- **No exporter or detector changes.** What the site returns is still what `src/lang.js` detects and what `extensions.jaix.language` carries.
+- **Tests: 187.** New: Emochi locale list/normalization/Page language resolution/header/fallback/displayWelcomeMessage; Character.ai `lang` on `get_character_info` vs untouched `get_character` body; `test/panel.test.mjs` mounts the real panel against all eight readers and checks the field, options, default, tooltip and rescans at the same depth.
+- **Verified:** `node --test` 187 passed; `node --check` clean on every touched file; manifest parses. **Not verified:** a signed-in Emochi API response in a chosen locale (the backend answers Cloudflare 403 to this session's egress), and signed-in Character.ai / JanitorAI / Crushon reads.
+
+---
+
 ## 0.13.0
 
 **Language detection on every site, and the Polybuzz locale bug behind the Spanish export.**

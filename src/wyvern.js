@@ -18,6 +18,12 @@
   const TIMEOUT_MS = 20000;
 
   const s = (v) => (typeof v === "string" ? v.trim() : "");
+
+  // WyvernChat publishes one creator-written version of each card; the panel
+  // still shows the Character text field with the single version this reader
+  // returns.
+  const LOCALE_OPTIONS = [{ value: "source", label: "Original text" }];
+  const DEFAULT_LOCALE = "source";
   const arrStr = (v) =>
     Array.isArray(v) ? v.map((x) => s(typeof x === "string" ? x : x && x.name)).filter(Boolean) : [];
 
@@ -406,6 +412,8 @@
     normalizeEntry,
     normalizeBook,
     scanCharacter,
+    localeOptions: LOCALE_OPTIONS,
+    defaultLocale: DEFAULT_LOCALE,
     hint: "Reads WyvernChat's card definition and, on Deep scan, every lorebook attached to the character.",
   };
 })();
